@@ -93,7 +93,7 @@ def error_code_for(exc):
         return "BAD_ARGS"
     if isinstance(exc, FileExistsError):
         return "EXISTS"
-    if isinstance(exc, FileNotFoundError):
+    if isinstance(exc, (FileNotFoundError, LookupError)):
         return "NOT_FOUND"
     if isinstance(exc, ValueError):
         return "INVALID"

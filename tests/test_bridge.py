@@ -210,3 +210,12 @@ class LightOps(unittest.TestCase):
                 t.join()
                 handlers.OPS.pop("t_slow", None)
                 srv.stop()
+
+
+class ErrorCodes(unittest.TestCase):
+    def test_lookup_errors_are_not_found(self):
+        from sd_bridge import handlers, server
+        self.assertEqual(server.error_code_for(handlers.NotFound("no node")), "NOT_FOUND")
+        self.assertEqual(server.error_code_for(IndexError("x")), "NOT_FOUND")
+        self.assertEqual(server.error_dict(handlers.NotFound("no node with id '9'"))["message"], "no node with id '9'")
+        self.assertEqual(server.error_code_for(ValueError("bad")), "INVALID")

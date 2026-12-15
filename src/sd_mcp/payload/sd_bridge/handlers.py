@@ -135,7 +135,28 @@ def _graph_params(graph):
     return params
 
 
-def _graph_summary(graph, include_nodes, node_limit):
+MAX_NODE_PAGE = 1000
+
+
+def _is_package(pkg, index, wanted):
+    """Whether the package at this index is the one asked for (index or path).
+    Designer hands out a new wrapper object on every call, so compare by
+    index or path, not identity."""
+    if isinstance(wanted, int):
+        return index == wanted
+    return _call(pkg, "getFilePath") == wanted
+
+
+def _page(count, offset, limit):
+    """Clamp a page request. Returns (start, stop, next_offset or None)."""
+    offset = max(0, int(offset or 0))
+    limit = max(1, min(int(limit if limit is not None else 200), MAX_NODE_PAGE))
+    start = min(offset, count)
+    stop = min(count, start + limit)
+    return start, stop, (stop if stop < count else None)
+
+
+def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False):
     out = {
         "id": _call(graph, "getIdentifier"),
         "class": type(graph).__name__,
@@ -144,16 +165,29 @@ def _graph_summary(graph, include_nodes, node_limit):
     nodes = _call(graph, "getNodes", default=None)
     count = _call(nodes, "getSize", default=None) if nodes is not None else None
     out["node_count"] = count
+    if summary and count:
+        counts = {}
+        for i in range(count):
+            d = _call(_call(nodes.getItem(i), "getDefinition"), "getId")
+            counts[d] = counts.get(d, 0) + 1
+        out["definitions"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
     if include_nodes and count:
-        out["nodes"] = []
-        for i in range(min(count, node_limit)):
-            out["nodes"].append(_node_summary(nodes.getItem(i)))
-        out["truncated"] = count > node_limit
+        start, stop, nxt = _page(count, node_offset, node_limit)
+        out["nodes"] = [_node_summary(nodes.getItem(i)) for i in range(start, stop)]
+        out["node_offset"] = start
+        out["truncated"] = nxt is not None
+        if nxt is not None:
+            out["next_offset"] = nxt
     return out
 
 
-def inspect(include_nodes=False, node_limit=200):
-    """List user packages and their graphs. Ask for nodes only when needed."""
+def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None):
+    """List user packages and their graphs. Ask for nodes only when needed.
+
+    Large graphs come in pages: node_limit nodes (at most 1000) starting at
+    node_offset; a truncated graph reports next_offset. summary adds a count
+    of nodes per definition. package (index or path) and graph (identifier)
+    narrow the answer to one graph, which is the way to page through it."""
     app = _app()
     if app is None:
         return {"packages": [], "note": "not running inside Designer"}
@@ -161,8 +195,12 @@ def inspect(include_nodes=False, node_limit=200):
     pkgs = _call(mgr, "getUserPackages") if mgr else None
     result = []
     size = _call(pkgs, "getSize", default=0) if pkgs is not None else 0
+    if package is not None:
+        _find_package(package)  # raises NotFound for a package that is not open
     for i in range(size):
         pkg = pkgs.getItem(i)
+        if package is not None and not _is_package(pkg, i, package):
+            continue
         entry = {
             "file": _call(pkg, "getFilePath"),
             "graphs": [],
@@ -172,8 +210,12 @@ def inspect(include_nodes=False, node_limit=200):
         for j in range(n):
             res = resources.getItem(j)
             if hasattr(res, "getNodes"):
-                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit))
+                if graph is not None and _call(res, "getIdentifier") != graph:
+                    continue
+                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary))
         result.append(entry)
+    if graph is not None and not any(e["graphs"] for e in result):
+        raise NotFound("no graph %r in the selected packages" % graph)
     return {"packages": result}
 
 
@@ -206,6 +248,13 @@ def _user_packages():
     return [pkgs.getItem(i) for i in range(pkgs.getSize())]
 
 
+class NotFound(LookupError):
+    """A package, graph or node that does not exist (reported as NOT_FOUND)."""
+
+    def __str__(self):
+        return str(self.args[0]) if self.args else "not found"
+
+
 def _find_package(package):
     pkgs = _user_packages()
     if package is None:
@@ -213,11 +262,13 @@ def _find_package(package):
             return pkgs[0]
         raise ValueError("%d packages open; pass package (index or path)" % len(pkgs))
     if isinstance(package, int):
+        if not 0 <= package < len(pkgs):
+            raise NotFound("no open package with index %d (%d open)" % (package, len(pkgs)))
         return pkgs[package]
     for p in pkgs:
         if _call(p, "getFilePath") == package:
             return p
-    raise ValueError("no open package with path %r" % package)
+    raise NotFound("no open package with path %r" % package)
 
 
 def _graphs(pkg):
@@ -235,13 +286,13 @@ def _find_graph(package, graph):
     for g in graphs:
         if g.getIdentifier() == graph:
             return pkg, g
-    raise ValueError("no graph %r; have %s" % (graph, [g.getIdentifier() for g in graphs]))
+    raise NotFound("no graph %r; have %s" % (graph, [g.getIdentifier() for g in graphs]))
 
 
 def _find_node(g, node):
     n = g.getNodeFromId(str(node))
     if n is None:
-        raise ValueError("no node with id %r" % node)
+        raise NotFound("no node with id %r" % node)
     return n
 
 
@@ -281,6 +332,20 @@ def new_graph(package=None, identifier="graph"):
     return {"graph": g.getIdentifier()}
 
 
+def _check_definition(definition, known_ids):
+    """Refuse an unknown atomic id before it reaches Designer.
+
+    Designer's newNode does not fail on an unknown id: it stalls the main
+    thread for tens of seconds, so the id is checked first."""
+    if definition in known_ids:
+        return
+    import difflib
+    near = difflib.get_close_matches(str(definition), list(known_ids), n=5, cutoff=0.5)
+    hint = "; did you mean %s?" % ", ".join(near) if near else ""
+    raise ValueError("unknown node definition %r%s (find ids with node_types; "
+                     "library nodes use lib::package::graph)" % (definition, hint))
+
+
 def new_node(definition, package=None, graph=None, x=0, y=0):
     """Add a node. definition is an atomic id such as 'sbs::compositing::blend'
     or a library id such as 'lib::noise_perlin_noise::perlin_noise'; find ids
@@ -289,6 +354,8 @@ def new_node(definition, package=None, graph=None, x=0, y=0):
     if definition.startswith("lib::"):
         n = _new_library_node(g, definition)
     else:
+        defs = g.getNodeDefinitions()
+        _check_definition(definition, [defs.getItem(i).getId() for i in range(defs.getSize())])
         n = g.newNode(definition)
     if n is None:
         raise ValueError("could not create node %r" % definition)
@@ -983,46 +1050,12 @@ def _lum(r, g, b):
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def compare(reference, candidate=None, node=None, output=None, size=512, out_dir=None, package=None, graph=None):
-    """Put a candidate image beside a reference and measure the differences.
+def _analyze_rgba(dr, bpl_r, dc, bpl_c, aw, ah):
+    """Pure maths of compare: two RGBA8 buffers of aw by ah pixels.
 
-    candidate is an image path, or give node (with package and graph) to
-    render that node's output first. Writes a folder with reference.png,
-    candidate.png, diff.png, sheet.png and metrics.json, and returns the
-    numbers plus the three largest differences in plain words.
-    Images are compared as 8-bit sRGB values after scaling to a common size,
-    so this judges look, not physical accuracy.
+    Returns (metrics dict, heat map as RGBA bytes). The metrics carry the
+    numbers and up to three largest differences in plain words.
     """
-    import json as _json
-    import os
-    import time
-
-    QtCore, QtGui = _qt()
-    size = max(64, min(int(size), 2048))
-    if candidate is None:
-        if node is None:
-            raise ValueError("give candidate (a path) or node")
-        _, g = _find_graph(package, graph)
-        candidate = _new_capture_path("cand")
-        _save_texture(g, _find_node(g, node), output, candidate)
-
-    ref_full = QtGui.QImage(reference)
-    if ref_full.isNull():
-        raise ValueError("cannot read reference %s" % reference)
-    scale = min(1.0, float(size) / max(ref_full.width(), ref_full.height()))
-    w = max(8, int(round(ref_full.width() * scale)))
-    h = max(8, int(round(ref_full.height() * scale)))
-    # Analysis runs on a smaller copy to keep the pure-Python loops quick.
-    aw, ah = (w, h) if max(w, h) <= 256 else (max(8, w * 256 // max(w, h)), max(8, h * 256 // max(w, h)))
-    ref_img, ref_a = _load_scaled(reference, aw, ah)
-    cand_img, cand_a = _load_scaled(candidate, aw, ah)
-    cand_full = QtGui.QImage(candidate)
-    aspect_note = None
-    if abs((cand_full.width() / float(cand_full.height())) - (ref_full.width() / float(ref_full.height()))) > 0.05:
-        aspect_note = "candidate and reference have different aspect ratios; the candidate was stretched to match"
-
-    _, _, bpl_r, dr = _rgba_bytes(ref_a)
-    _, _, bpl_c, dc = _rgba_bytes(cand_a)
     n = aw * ah
     sum_r = [0.0] * 3
     sum_c = [0.0] * 3
@@ -1100,9 +1133,6 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
             findings.append((mean_abs / 255.0, "Region: the %s of the image differs by %.0f levels on average, and the candidate is %s there." % (pos, mean_abs, "lighter" if sgn > 0 else "darker")))
     findings.sort(reverse=True)
     top = [t for _, t in findings[:3]]
-    if aspect_note:
-        top.append(aspect_note)
-
     metrics = {
         "analysis_size": [aw, ah],
         "mean_rgb_reference": [round(v, 1) for v in mean_r],
@@ -1115,12 +1145,58 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
         "detail_ratio_candidate_to_reference": round(gc / gr, 3) if gr > 0 else None,
         "largest_differences": top or ["No difference above the reporting thresholds."],
     }
+    return metrics, bytes(heat)
+
+
+def compare(reference, candidate=None, node=None, output=None, size=512, out_dir=None, package=None, graph=None):
+    """Put a candidate image beside a reference and measure the differences.
+
+    candidate is an image path, or give node (with package and graph) to
+    render that node's output first. Writes a folder with reference.png,
+    candidate.png, diff.png, sheet.png and metrics.json, and returns the
+    numbers plus the three largest differences in plain words.
+    Images are compared as 8-bit sRGB values after scaling to a common size,
+    so this judges look, not physical accuracy.
+    """
+    import json as _json
+    import os
+    import time
+
+    QtCore, QtGui = _qt()
+    size = max(64, min(int(size), 2048))
+    if candidate is None:
+        if node is None:
+            raise ValueError("give candidate (a path) or node")
+        _, g = _find_graph(package, graph)
+        candidate = _new_capture_path("cand")
+        _save_texture(g, _find_node(g, node), output, candidate)
+
+    ref_full = QtGui.QImage(reference)
+    if ref_full.isNull():
+        raise ValueError("cannot read reference %s" % reference)
+    scale = min(1.0, float(size) / max(ref_full.width(), ref_full.height()))
+    w = max(8, int(round(ref_full.width() * scale)))
+    h = max(8, int(round(ref_full.height() * scale)))
+    # Analysis runs on a smaller copy to keep the pure-Python loops quick.
+    aw, ah = (w, h) if max(w, h) <= 256 else (max(8, w * 256 // max(w, h)), max(8, h * 256 // max(w, h)))
+    ref_img, ref_a = _load_scaled(reference, aw, ah)
+    cand_img, cand_a = _load_scaled(candidate, aw, ah)
+    cand_full = QtGui.QImage(candidate)
+    aspect_note = None
+    if abs((cand_full.width() / float(cand_full.height())) - (ref_full.width() / float(ref_full.height()))) > 0.05:
+        aspect_note = "candidate and reference have different aspect ratios; the candidate was stretched to match"
+
+    _, _, bpl_r, dr = _rgba_bytes(ref_a)
+    _, _, bpl_c, dc = _rgba_bytes(cand_a)
+    metrics, heat = _analyze_rgba(dr, bpl_r, dc, bpl_c, aw, ah)
+    if aspect_note:
+        metrics["largest_differences"] = [t for t in metrics["largest_differences"] if not t.startswith("No difference")] + [aspect_note]
 
     out_dir = out_dir or os.path.join(_capture_dir(), "compare_" + time.strftime("%Y%m%d_%H%M%S"))
     os.makedirs(out_dir, exist_ok=True)
     ref_view = ref_full.scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
     cand_view = QtGui.QImage(candidate).scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
-    diff_small = QtGui.QImage(bytes(heat), aw, ah, aw * 4, QtGui.QImage.Format_RGBA8888).copy()
+    diff_small = QtGui.QImage(heat, aw, ah, aw * 4, QtGui.QImage.Format_RGBA8888).copy()
     diff_view = diff_small.scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.FastTransformation)
     ref_view.save(os.path.join(out_dir, "reference.png"))
     cand_view.save(os.path.join(out_dir, "candidate.png"))

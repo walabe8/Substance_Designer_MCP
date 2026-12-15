@@ -19,7 +19,7 @@ export, sbsar, Designer Python plugin.
 
 ## What it can do
 
-- **Read:** list open packages and graphs, with nodes, connections, output
+- **Read:** list open packages and graphs, with nodes (in pages, so graphs of thousands of nodes work), connections, output
   usages and graph parameters.
 - **Find nodes:** search the built-in nodes and the node library (noises,
   generators, filters) by words, and read a node's inputs, outputs, parameters,
@@ -132,7 +132,7 @@ sd-mcp security set --allow-python --writable --allowed-ops all   # back to defa
 
 ## Tests
 
-No Designer needed. From this folder:
+No Designer needed for the unit tests. From this folder:
 
 ```sh
 python -m unittest discover -s tests -t .
@@ -140,3 +140,7 @@ python -m unittest discover -s tests -t .
 
 Tests use a throwaway `SD_MCP_STATE_DIR`, so they never touch the token of a
 running Designer.
+
+With Designer running and the bridge installed, `python scripts/acceptance.py`
+drives a live session (build, capture, export, save, job) and prints one line
+per step. It leaves one unsaved scratch package open in Designer.
