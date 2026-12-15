@@ -1241,6 +1241,33 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
     return dict(metrics, dir=out_dir, path=sheet_path)
 
 
+# ---- undo ------------------------------------------------------------------
+# Designer's SDHistoryUtils.UndoGroup turns everything inside it into one entry
+# in Edit > Undo, so one tool call is one undo step with a readable name.
+
+UNDOABLE = ("new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param")
+
+
+def _undo_group(label):
+    """A context manager that groups edits into one named undo step.
+    Falls back to doing nothing outside Designer or if the API is missing."""
+    try:
+        from sd.api.sdhistoryutils import SDHistoryUtils
+        return SDHistoryUtils.UndoGroup(label)
+    except Exception:
+        return contextlib.nullcontext()
+
+
+def _undoable(op, fn):
+    import functools
+
+    @functools.wraps(fn)  # keeps the real signature visible to the tool checks
+    def run(*args, **kwargs):
+        with _undo_group("MCP: " + op):
+            return fn(*args, **kwargs)
+    return run
+
+
 OPS = {
     "ping": ping,
     "inspect": inspect,
@@ -1260,3 +1287,6 @@ OPS = {
     "node_types": node_types,
     "node_type": node_type,
 }
+
+for _op in UNDOABLE:
+    OPS[_op] = _undoable(_op, OPS[_op])

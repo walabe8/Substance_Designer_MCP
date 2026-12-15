@@ -16,7 +16,7 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 126 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 152 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
   acceptance script that drives a live Designer, and tests for the capture
@@ -55,7 +55,10 @@ Ordered roughly by value.
 - **Managed output paths.** One output table, lint for writes outside it, and
   capture cleanup.
 - **Receipts.** A log of what the agent changed, to review or undo.
-- **Undo.** Group each tool call into one Designer undo step.
+- **Undo.** Done: each edit tool call (new package, graph or node, move,
+  delete, connect, set parameter) is one named undo step, "MCP: <op>", through
+  Designer's `SDHistoryUtils.UndoGroup`. Still to do: group `sd_jobs` and
+  `sd_python` runs, and confirm the grouping in Edit > Undo for each op.
 
 ## Tool coverage
 
