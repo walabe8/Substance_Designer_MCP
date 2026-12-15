@@ -206,6 +206,13 @@ def _user_packages():
     return [pkgs.getItem(i) for i in range(pkgs.getSize())]
 
 
+class NotFound(LookupError):
+    """A package, graph or node that does not exist (reported as NOT_FOUND)."""
+
+    def __str__(self):
+        return str(self.args[0]) if self.args else "not found"
+
+
 def _find_package(package):
     pkgs = _user_packages()
     if package is None:
@@ -213,11 +220,13 @@ def _find_package(package):
             return pkgs[0]
         raise ValueError("%d packages open; pass package (index or path)" % len(pkgs))
     if isinstance(package, int):
+        if not 0 <= package < len(pkgs):
+            raise NotFound("no open package with index %d (%d open)" % (package, len(pkgs)))
         return pkgs[package]
     for p in pkgs:
         if _call(p, "getFilePath") == package:
             return p
-    raise ValueError("no open package with path %r" % package)
+    raise NotFound("no open package with path %r" % package)
 
 
 def _graphs(pkg):
@@ -235,13 +244,13 @@ def _find_graph(package, graph):
     for g in graphs:
         if g.getIdentifier() == graph:
             return pkg, g
-    raise ValueError("no graph %r; have %s" % (graph, [g.getIdentifier() for g in graphs]))
+    raise NotFound("no graph %r; have %s" % (graph, [g.getIdentifier() for g in graphs]))
 
 
 def _find_node(g, node):
     n = g.getNodeFromId(str(node))
     if n is None:
-        raise ValueError("no node with id %r" % node)
+        raise NotFound("no node with id %r" % node)
     return n
 
 
@@ -281,6 +290,20 @@ def new_graph(package=None, identifier="graph"):
     return {"graph": g.getIdentifier()}
 
 
+def _check_definition(definition, known_ids):
+    """Refuse an unknown atomic id before it reaches Designer.
+
+    Designer's newNode does not fail on an unknown id: it stalls the main
+    thread for tens of seconds, so the id is checked first."""
+    if definition in known_ids:
+        return
+    import difflib
+    near = difflib.get_close_matches(str(definition), list(known_ids), n=5, cutoff=0.5)
+    hint = "; did you mean %s?" % ", ".join(near) if near else ""
+    raise ValueError("unknown node definition %r%s (find ids with node_types; "
+                     "library nodes use lib::package::graph)" % (definition, hint))
+
+
 def new_node(definition, package=None, graph=None, x=0, y=0):
     """Add a node. definition is an atomic id such as 'sbs::compositing::blend'
     or a library id such as 'lib::noise_perlin_noise::perlin_noise'; find ids
@@ -289,6 +312,8 @@ def new_node(definition, package=None, graph=None, x=0, y=0):
     if definition.startswith("lib::"):
         n = _new_library_node(g, definition)
     else:
+        defs = g.getNodeDefinitions()
+        _check_definition(definition, [defs.getItem(i).getId() for i in range(defs.getSize())])
         n = g.newNode(definition)
     if n is None:
         raise ValueError("could not create node %r" % definition)

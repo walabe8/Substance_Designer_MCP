@@ -130,3 +130,23 @@ class SafeName(unittest.TestCase):
         self.assertEqual(f(""), "output")
         self.assertEqual(f("***"), "output")
         self.assertEqual(f(None), "None")
+
+
+class CheckDefinition(unittest.TestCase):
+    IDS = ["sbs::compositing::blend", "sbs::compositing::levels", "sbs::compositing::uniform"]
+
+    def test_known_id_passes(self):
+        from sd_bridge import handlers
+        handlers._check_definition(self.IDS[0], self.IDS)
+
+    def test_unknown_id_raises_with_suggestions(self):
+        from sd_bridge import handlers
+        with self.assertRaises(ValueError) as cm:
+            handlers._check_definition("sbs::compositing::level", self.IDS)
+        self.assertIn("sbs::compositing::levels", str(cm.exception))
+
+    def test_unknown_id_without_near_match(self):
+        from sd_bridge import handlers
+        with self.assertRaises(ValueError) as cm:
+            handlers._check_definition("zzz", self.IDS)
+        self.assertIn("unknown node definition", str(cm.exception))
