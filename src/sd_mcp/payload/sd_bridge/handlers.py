@@ -135,7 +135,28 @@ def _graph_params(graph):
     return params
 
 
-def _graph_summary(graph, include_nodes, node_limit):
+MAX_NODE_PAGE = 1000
+
+
+def _is_package(pkg, index, wanted):
+    """Whether the package at this index is the one asked for (index or path).
+    Designer hands out a new wrapper object on every call, so compare by
+    index or path, not identity."""
+    if isinstance(wanted, int):
+        return index == wanted
+    return _call(pkg, "getFilePath") == wanted
+
+
+def _page(count, offset, limit):
+    """Clamp a page request. Returns (start, stop, next_offset or None)."""
+    offset = max(0, int(offset or 0))
+    limit = max(1, min(int(limit if limit is not None else 200), MAX_NODE_PAGE))
+    start = min(offset, count)
+    stop = min(count, start + limit)
+    return start, stop, (stop if stop < count else None)
+
+
+def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False):
     out = {
         "id": _call(graph, "getIdentifier"),
         "class": type(graph).__name__,
@@ -144,16 +165,29 @@ def _graph_summary(graph, include_nodes, node_limit):
     nodes = _call(graph, "getNodes", default=None)
     count = _call(nodes, "getSize", default=None) if nodes is not None else None
     out["node_count"] = count
+    if summary and count:
+        counts = {}
+        for i in range(count):
+            d = _call(_call(nodes.getItem(i), "getDefinition"), "getId")
+            counts[d] = counts.get(d, 0) + 1
+        out["definitions"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
     if include_nodes and count:
-        out["nodes"] = []
-        for i in range(min(count, node_limit)):
-            out["nodes"].append(_node_summary(nodes.getItem(i)))
-        out["truncated"] = count > node_limit
+        start, stop, nxt = _page(count, node_offset, node_limit)
+        out["nodes"] = [_node_summary(nodes.getItem(i)) for i in range(start, stop)]
+        out["node_offset"] = start
+        out["truncated"] = nxt is not None
+        if nxt is not None:
+            out["next_offset"] = nxt
     return out
 
 
-def inspect(include_nodes=False, node_limit=200):
-    """List user packages and their graphs. Ask for nodes only when needed."""
+def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None):
+    """List user packages and their graphs. Ask for nodes only when needed.
+
+    Large graphs come in pages: node_limit nodes (at most 1000) starting at
+    node_offset; a truncated graph reports next_offset. summary adds a count
+    of nodes per definition. package (index or path) and graph (identifier)
+    narrow the answer to one graph, which is the way to page through it."""
     app = _app()
     if app is None:
         return {"packages": [], "note": "not running inside Designer"}
@@ -161,8 +195,12 @@ def inspect(include_nodes=False, node_limit=200):
     pkgs = _call(mgr, "getUserPackages") if mgr else None
     result = []
     size = _call(pkgs, "getSize", default=0) if pkgs is not None else 0
+    if package is not None:
+        _find_package(package)  # raises NotFound for a package that is not open
     for i in range(size):
         pkg = pkgs.getItem(i)
+        if package is not None and not _is_package(pkg, i, package):
+            continue
         entry = {
             "file": _call(pkg, "getFilePath"),
             "graphs": [],
@@ -172,8 +210,12 @@ def inspect(include_nodes=False, node_limit=200):
         for j in range(n):
             res = resources.getItem(j)
             if hasattr(res, "getNodes"):
-                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit))
+                if graph is not None and _call(res, "getIdentifier") != graph:
+                    continue
+                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary))
         result.append(entry)
+    if graph is not None and not any(e["graphs"] for e in result):
+        raise NotFound("no graph %r in the selected packages" % graph)
     return {"packages": result}
 
 

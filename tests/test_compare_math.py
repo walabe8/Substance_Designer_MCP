@@ -150,3 +150,40 @@ class CheckDefinition(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             handlers._check_definition("zzz", self.IDS)
         self.assertIn("unknown node definition", str(cm.exception))
+
+
+class Paging(unittest.TestCase):
+    def setUp(self):
+        from sd_bridge import handlers
+        self.page = handlers._page
+
+    def test_first_page(self):
+        self.assertEqual(self.page(1000, 0, 200), (0, 200, 200))
+
+    def test_last_page_has_no_next(self):
+        self.assertEqual(self.page(1000, 800, 200), (800, 1000, None))
+        self.assertEqual(self.page(10, 0, 200), (0, 10, None))
+
+    def test_offset_past_end_is_empty(self):
+        self.assertEqual(self.page(10, 50, 5), (10, 10, None))
+
+    def test_limit_is_clamped(self):
+        self.assertEqual(self.page(5000, 0, 99999), (0, 1000, 1000))
+        self.assertEqual(self.page(5000, 0, 0), (0, 1, 1))
+
+    def test_negative_and_none_offsets(self):
+        self.assertEqual(self.page(10, -5, 3), (0, 3, 3))
+        self.assertEqual(self.page(10, None, 3), (0, 3, 3))
+
+    def test_walking_all_pages_covers_everything_once(self):
+        seen, off = [], 0
+        while off is not None:
+            start, stop, off = self.page(2345, off, 300)
+            seen.extend(range(start, stop))
+        self.assertEqual(seen, list(range(2345)))
+
+    def test_tool_schema_offers_paging(self):
+        from sd_mcp import tools
+        t = next(t for t in tools.TOOLS if t["name"] == "sd_inspect")
+        for k in ("node_offset", "node_limit", "summary", "package", "graph"):
+            self.assertIn(k, t["inputSchema"]["properties"])

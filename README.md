@@ -19,7 +19,7 @@ export, sbsar, Designer Python plugin.
 
 ## What it can do
 
-- **Read:** list open packages and graphs, with nodes, connections, output
+- **Read:** list open packages and graphs, with nodes (in pages, so graphs of thousands of nodes work), connections, output
   usages and graph parameters.
 - **Find nodes:** search the built-in nodes and the node library (noises,
   generators, filters) by words, and read a node's inputs, outputs, parameters,
