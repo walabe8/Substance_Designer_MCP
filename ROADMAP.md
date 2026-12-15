@@ -16,11 +16,12 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 113 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 126 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
-  acceptance script that drives a live Designer, and tests for the capture,
-  export and compare maths.
+  acceptance script that drives a live Designer, and tests for the capture
+  and export maths. The compare maths is now a pure function
+  (`_analyze_rgba`) with its own tests.
 - **CI.** Done: GitHub Actions runs the tests on Linux, Windows and macOS with
   Python 3.9 and 3.13. Still to do: lint.
 - **Several Designers.** Done: each bridge picks a free port and registers a
