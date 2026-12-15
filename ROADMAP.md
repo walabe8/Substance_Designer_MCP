@@ -5,9 +5,10 @@ Ordered roughly by value.
 
 ## Exists (v0.1)
 
-- stdio MCP server with 15 tools: ping, inspect, python, new_package,
+- stdio MCP server with 17 tools: ping, inspect, python, new_package,
   new_graph, new_node, move_node, delete_node, connect, set_param,
-  save_package, capture, export_textures, export_sbsar, compare.
+  save_package, capture, export_textures, export_sbsar, compare, sessions,
+  jobs.
 - Bridge plugin inside Designer: localhost-only, per-session token, requests
   run on the main thread.
 - `sd-mcp bridge install` and `bridge status`.
@@ -15,7 +16,7 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 48 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 67 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
   acceptance script that drives a live Designer, and tests for the capture,
@@ -25,8 +26,13 @@ Ordered roughly by value.
 - **Several Designers.** Done: each bridge picks a free port and registers a
   file in `sessions/`; `sd_sessions` lists them and every tool takes `session`.
   With one Designer running nothing needs choosing.
-- **Jobs.** Long exports and cooks as background jobs with progress, cancel and
-  result lookup, so a slow call never blocks the main thread.
+- **Jobs.** Done: `sd_jobs` starts any op in the background and returns a job
+  id; `status`, `wait`, `cancel` and `list` follow it. `export_textures` and
+  `export_sbsar` run in steps with progress, and a cancel runs their cleanup
+  (the graph's size and format are put back). While a job runs, other tools get
+  `BUSY` except `sd_ping` and `sd_jobs`. Still to do: step `capture` and
+  `compare` too, and cancel inside one long step (a single huge compute cannot
+  be interrupted).
 - **Busy and errors.** Done: one request runs at a time; a request that
   arrives meanwhile queues for `wait_s` (default 10), then fails with `BUSY`
   and `retry_after_s` without having run. Errors carry a code: `BAD_TOKEN`,

@@ -46,7 +46,7 @@ class Protocol(unittest.TestCase):
     def test_session_and_wait_are_not_sent_to_the_op(self):
         with mock.patch.object(client, "call", return_value={}) as m:
             run([{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sd_inspect", "arguments": {"include_nodes": True, "session": "42", "wait_s": 3}}}])
-        m.assert_called_once_with("inspect", {"include_nodes": True}, session="42", wait_s=3)
+        m.assert_called_once_with("inspect", {"include_nodes": True}, session="42", wait_s=3, timeout_s=None)
 
     def test_busy_error_carries_retry_hint(self):
         err = client.BridgeError("BUSY", "Designer is busy", retry_after_s=2)

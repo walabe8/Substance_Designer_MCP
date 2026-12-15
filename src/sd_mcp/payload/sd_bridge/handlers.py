@@ -491,6 +491,30 @@ def capture(mode="single", node=None, output=None, size=512, tile=3, package=Non
 
 # ---- export ----------------------------------------------------------------
 
+def stepped(gen_fn):
+    """Mark a generator function as an op that can run in slices.
+
+    Called directly it runs to the end and returns the generator's return
+    value, so it behaves like any other op. The job engine instead calls
+    `.steps(**args)` and advances it one step at a time, so Designer's main
+    thread stays free between steps, progress can be reported, and a cancel
+    closes the generator, which runs its `finally` blocks. Each `yield` should
+    be a tuple (done, total, message)."""
+    import functools
+
+    @functools.wraps(gen_fn)  # keeps the real signature visible
+    def run(*args, **kwargs):
+        gen = gen_fn(*args, **kwargs)
+        try:
+            while True:
+                next(gen)
+        except StopIteration as stop:
+            return stop.value
+
+    run.steps = gen_fn
+    return run
+
+
 BIT_DEPTHS = {"8": 0, "16": 1, "16f": 2, "32f": 3}
 FILE_FORMATS = ("png", "tif", "exr", "tga", "hdr", "jpg")
 
@@ -506,6 +530,7 @@ def _output_nodes(g):
             if _call(_call(n, "getDefinition"), "getId") == "sbs::compositing::output"]
 
 
+@stepped
 def export_textures(path, name=None, resolution=1024, bit_depth="16", file_format="png",
                     tile_size_cm=None, height_range_mm=None, normal_convention=None,
                     notes=None, package=None, graph=None):
@@ -548,9 +573,11 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
             g.setPropertyInheritanceMethod(p, meth.Absolute)
         g.setPropertyValue(p_size, sd.api.sdvalueint2.SDValueInt2.sNew(sd.api.sdbasetypes.int2(log2, log2)))
         g.setPropertyValue(p_fmt, sd.api.sdvalueenum.SDValueEnum.sFromValue(p_fmt.getType().getId(), BIT_DEPTHS[bit_depth]))
+        yield (0, 1, "computing")
         g.compute()
         ann = cat.Annotation
-        for n in _output_nodes(g):
+        outs = _output_nodes(g)
+        for i, n in enumerate(outs):
             ident = _plain(_call(n, "getPropertyValue", _call(n, "getPropertyFromId", "identifier", ann))) or n.getIdentifier()
             usages_prop = _call(n, "getPropertyFromId", "usages", ann)
             usages = _usage_names(_call(n, "getPropertyValue", usages_prop)) if usages_prop is not None else []
@@ -562,6 +589,7 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
             size = tex.getSize()
             files.append({"file": fname, "identifier": ident, "usages": usages,
                           "width": int(size.x), "height": int(size.y), "pixel_format": str(tex.getPixelFormat())})
+            yield (i + 1, len(outs), "saved " + fname)
     finally:
         for p, m, v in saved:
             g.setPropertyValue(p, v)
@@ -589,6 +617,7 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
             "bit_depth": bit_depth, "file_format": file_format}
 
 
+@stepped
 def export_sbsar(path, package=None):
     """Cook a saved package to an .sbsar with sbscooker. path is the output folder.
 
@@ -597,6 +626,8 @@ def export_sbsar(path, package=None):
     import os
     import subprocess
     import sys
+    import tempfile
+    import time
 
     pkg = _find_package(package)
     src = _call(pkg, "getFilePath")
@@ -611,10 +642,24 @@ def export_sbsar(path, package=None):
     alias = os.path.join(install, "resources", "packages")
     os.makedirs(path, exist_ok=True)
     cmd = [cooker, "--inputs", src, "--output-path", path, "--alias", "sbs://" + alias]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    started = time.time()
+    with tempfile.TemporaryFile(mode="w+") as log:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, text=True)
+        try:
+            while proc.poll() is None:
+                if time.time() - started > 300:
+                    raise RuntimeError("sbscooker took longer than 300 s and was stopped")
+                yield (0, 1, "cooking (%.0f s)" % (time.time() - started))
+                time.sleep(0.02)
+        finally:
+            if proc.poll() is None:  # cancelled or timed out
+                proc.kill()
+                proc.wait()
+        log.seek(0)
+        output = log.read()
     produced = sorted(f for f in os.listdir(path) if f.endswith(".sbsar"))
-    if done.returncode != 0 or not produced:
-        raise RuntimeError("sbscooker failed (%s): %s" % (done.returncode, (done.stderr or done.stdout)[-600:]))
+    if proc.returncode != 0 or not produced:
+        raise RuntimeError("sbscooker failed (%s): %s" % (proc.returncode, output[-600:]))
     return {"dir": path, "sbsar": [os.path.join(path, f) for f in produced]}
 
 

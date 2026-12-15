@@ -60,7 +60,9 @@ def handle(msg):
             if tool["op"] is None:
                 out = client.describe_sessions()
             else:
-                out = client.call(tool["op"], args, session=session, wait_s=wait_s)
+                for_s = args.get("for_s")
+                out = client.call(tool["op"], args, session=session, wait_s=wait_s,
+                                  timeout_s=float(for_s) + 5 if for_s else None)
             content = [{"type": "text", "text": json.dumps(out, indent=1)}]
             path = out.get("path") if isinstance(out, dict) else None
             if path and path.lower().endswith(".png"):

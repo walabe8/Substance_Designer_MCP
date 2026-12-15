@@ -75,4 +75,12 @@ TOOLS = [
         "candidate": {"type": "string", "description": "Path to the candidate image."},
         "node": {"type": "string"}, "output": {"type": "string"}, "size": {"type": "integer"},
         "out_dir": {"type": "string"}, "package": PKG, "graph": GRAPH}, ["reference"]),
+    _t("sd_jobs", "jobs",
+       "Run a slow op in the background and watch it. action 'start' runs `target` (for example export_textures, export_sbsar) with `args` and returns a job id at once; 'status' and 'wait' (up to for_s seconds, max 120) return progress and, when done, the result or error; 'cancel' stops it and cleans up; 'list' shows recent jobs. While a job runs, other tools fail with BUSY except sd_ping and sd_jobs.",
+       {"action": {"type": "string", "enum": ["start", "status", "wait", "cancel", "list"]},
+        "job": {"type": "string", "description": "Job id. Defaults to the most recent job."},
+        "target": {"type": "string", "description": "For start: the op name, such as export_textures."},
+        "args": {"type": "object", "description": "For start: that op's arguments."},
+        "for_s": {"type": "number", "description": "For wait: seconds to wait for the job to finish."}},
+       ["action"]),
 ]

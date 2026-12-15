@@ -167,7 +167,7 @@ class Bridge(unittest.TestCase):
     def test_second_request_gets_busy_with_a_retry_hint(self):
         t = self.slow(1.0)
         try:
-            e = self.err("ping", wait_s=0)
+            e = self.err("python", {"code": "result = 1"}, wait_s=0)
             self.assertEqual(e.code, "BUSY")
             self.assertEqual(e.retry_after_s, 2)
         finally:
@@ -176,7 +176,7 @@ class Bridge(unittest.TestCase):
     def test_second_request_queues_when_it_may_wait(self):
         t = self.slow(0.6)
         try:
-            self.assertIn("in_designer", client.call("ping", wait_s=5))
+            self.assertEqual(client.call("python", {"code": "result = 1"}, wait_s=5)["result"], 1)
         finally:
             t.join()
 
@@ -193,3 +193,20 @@ class Bridge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LightOps(unittest.TestCase):
+    def test_ping_is_not_blocked_by_a_running_request(self):
+        with _support.IsolatedState():
+            srv = start_bridge()
+            from sd_bridge import handlers
+            handlers.OPS["t_slow"] = lambda: time.sleep(0.8)
+            t = threading.Thread(target=lambda: client.call("t_slow"))
+            t.start()
+            try:
+                time.sleep(0.2)
+                self.assertIn("in_designer", client.call("ping", wait_s=0))
+            finally:
+                t.join()
+                handlers.OPS.pop("t_slow", None)
+                srv.stop()

@@ -18,8 +18,16 @@ the response says so with "main_thread": false.
 One request runs at a time. A request that arrives while another is running
 waits up to wait_s seconds for its turn, then fails with BUSY and a
 retry_after_s hint, without having run.
+
+Jobs: the "jobs" op starts any other op in the background and returns at
+once with a job id. A job holds the one-request slot until it finishes, so
+everything else gets BUSY meanwhile, except the LIGHT_OPS (such as ping) and
+the jobs op itself, which stay available to watch or cancel it. Ops written as
+generators (see handlers.stepped) run one step per timer tick, which keeps
+Designer's interface responsive and lets a cancel run the op's cleanup.
 """
 
+import inspect
 import json
 import os
 import queue
@@ -36,6 +44,12 @@ MAX_LINE = 4 * 1024 * 1024
 DEFAULT_WAIT_S = 10.0
 DEFAULT_TIMEOUT_S = 120.0
 BUSY_RETRY_S = 2
+MAX_FINISHED_JOBS = 50
+MAX_JOB_WAIT_S = 120.0
+STEP_BUDGET_S = 0.015  # how long one timer tick may spend stepping a job
+
+# Cheap, read-only ops that may run while a job holds the slot.
+LIGHT_OPS = frozenset({"ping"})
 
 try:
     from PySide6 import QtCore
@@ -44,6 +58,15 @@ except ImportError:
         from PySide2 import QtCore
     except ImportError:
         QtCore = None
+
+
+def _jobs_signature(action, job=None, target=None, args=None, for_s=0):
+    """The jobs op: start, status, wait, cancel or list background jobs.
+
+    This function only documents the signature; the server handles the op."""
+
+
+SERVER_OPS = {"jobs": _jobs_signature}
 
 
 def state_dir():
@@ -70,6 +93,14 @@ def error_code_for(exc):
     return "INTERNAL"
 
 
+def error_dict(exc):
+    code = error_code_for(exc)
+    err = {"code": code, "message": str(exc) or type(exc).__name__, "type": type(exc).__name__}
+    if code == "INTERNAL":
+        err["traceback"] = traceback.format_exc()[-2000:]
+    return err
+
+
 class BridgeServer:
     def __init__(self, port=None, session_id=None):
         self.port = int(port if port is not None else os.environ.get("SD_BRIDGE_PORT", 0))
@@ -78,10 +109,14 @@ class BridgeServer:
         self._sock = None
         self._thread = None
         self._stop = threading.Event()
-        self._jobs = queue.Queue()
-        self._slot = threading.Lock()  # one request at a time
+        self._queue = queue.Queue()
+        self._slot = threading.Lock()  # one request or job at a time
         self._timer = None
         self._registry_file = None
+        self._jobs = {}  # id -> job dict, oldest first
+        self._jobs_lock = threading.Lock()
+        self._next_job = 1
+        self._current = None  # the job being stepped on the main thread
 
     # lifecycle
     def start(self):
@@ -99,12 +134,23 @@ class BridgeServer:
         self._thread.start()
         if QtCore is not None and QtCore.QCoreApplication.instance() is not None:
             self._timer = QtCore.QTimer()
-            self._timer.timeout.connect(self._drain)
+            self._timer.timeout.connect(self._tick)
             self._timer.start(30)
 
     def stop(self):
         self._stop.set()
+        with self._jobs_lock:
+            for job in self._jobs.values():
+                if job["state"] == "running":
+                    job["cancel"] = True
         if self._timer is not None:
+            # Let a running job clean up (restore graph settings) before the
+            # timer goes away.
+            if self._current is not None:
+                try:
+                    self._step(self._current)
+                except Exception:
+                    pass
             self._timer.stop()
             self._timer = None
         if self._sock is not None:
@@ -184,7 +230,7 @@ class BridgeServer:
             return self._err(rid, "BAD_TOKEN", "bad token")
         op = req.get("op")
         fn = handlers.OPS.get(op)
-        if fn is None:
+        if fn is None and op not in SERVER_OPS:
             return self._err(rid, "UNKNOWN_OP", "unknown op: %s" % op)
         args = req.get("args") or {}
         if not isinstance(args, dict):
@@ -195,49 +241,204 @@ class BridgeServer:
         except (TypeError, ValueError):
             return self._err(rid, "BAD_ARGS", "wait_s and timeout_s must be numbers")
 
+        if op == "jobs":
+            return self._handle_jobs(rid, args, wait_s)
+
+        if op in LIGHT_OPS:
+            return self._respond(rid, self._execute(fn, args, timeout_s))
         if not self._slot.acquire(timeout=max(0.0, wait_s)):
-            return self._err(rid, "BUSY", "Designer is busy with another request",
-                             retry_after_s=BUSY_RETRY_S)
+            return self._err(rid, "BUSY", self._busy_message(), retry_after_s=BUSY_RETRY_S)
         try:
-            box = {}
-            on_main = self._timer is not None
-            if on_main:
-                done = threading.Event()
-                self._jobs.put((fn, args, box, done))
-                if not done.wait(timeout=timeout_s):
-                    box["cancelled"] = True
-                    if box.get("started"):
-                        return self._err(rid, "TIMEOUT", "still running after %.0f s; it may finish later" % timeout_s)
-                    return self._err(rid, "TIMEOUT", "Designer's main thread did not pick the request up within %.0f s; it was cancelled" % timeout_s)
-            else:
-                self._run(fn, args, box)
+            return self._respond(rid, self._execute(fn, args, timeout_s))
         finally:
             self._slot.release()
+
+    def _busy_message(self):
+        with self._jobs_lock:
+            running = [j for j in self._jobs.values() if j["state"] == "running"]
+        if running:
+            return "Designer is busy with job %s (%s)" % (running[0]["id"], running[0]["op"])
+        return "Designer is busy with another request"
+
+    @staticmethod
+    def _respond(rid, box):
+        if "response" in box:  # a timeout or cancellation, already shaped
+            return dict(box["response"], id=rid)
         if "error" in box:
             return {"id": rid, "ok": False, "error": box["error"]}
-        return {"id": rid, "ok": True, "result": box.get("result"), "main_thread": on_main}
+        return {"id": rid, "ok": True, "result": box.get("result"), "main_thread": box.get("main_thread", False)}
 
-    def _drain(self):
-        # Runs on Designer's main thread via QTimer.
-        for _ in range(8):
-            try:
-                fn, args, box, done = self._jobs.get_nowait()
-            except queue.Empty:
-                return
-            if box.get("cancelled"):
-                done.set()
-                continue
-            box["started"] = True
+    def _execute(self, fn, args, timeout_s):
+        """Run fn(**args) on Designer's main thread when there is one."""
+        box = {}
+        if self._timer is None:
             self._run(fn, args, box)
-            done.set()
+            box["main_thread"] = False
+            return box
+        done = threading.Event()
+        self._queue.put((fn, args, box, done))
+        if not done.wait(timeout=timeout_s):
+            box["cancelled"] = True
+            if box.get("started"):
+                msg = "still running after %.0f s; it may finish later" % timeout_s
+            else:
+                msg = "Designer's main thread did not pick the request up within %.0f s; it was cancelled" % timeout_s
+            return {"response": self._err(None, "TIMEOUT", msg)}
+        box["main_thread"] = True
+        return box
 
     @staticmethod
     def _run(fn, args, box):
         try:
             box["result"] = fn(**args)
         except Exception as exc:
-            code = error_code_for(exc)
-            err = {"code": code, "message": str(exc) or type(exc).__name__, "type": type(exc).__name__}
-            if code == "INTERNAL":
-                err["traceback"] = traceback.format_exc()[-2000:]
-            box["error"] = err
+            box["error"] = error_dict(exc)
+
+    # main-thread work, one timer tick at a time
+    def _tick(self):
+        for _ in range(8):
+            try:
+                fn, args, box, done = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if box.get("cancelled"):
+                done.set()
+                continue
+            box["started"] = True
+            self._run(fn, args, box)
+            done.set()
+        job = self._current
+        if job is not None:
+            deadline = time.time() + STEP_BUDGET_S
+            while time.time() < deadline:
+                if self._step(job):
+                    self._current = None
+                    break
+
+    # jobs
+    def _handle_jobs(self, rid, args, wait_s):
+        try:
+            bound = inspect.signature(_jobs_signature).bind(**args)
+        except TypeError as exc:
+            return self._err(rid, "BAD_ARGS", str(exc))
+        bound.apply_defaults()
+        action = bound.arguments["action"]
+        if action == "list":
+            with self._jobs_lock:
+                jobs = [self._snapshot(j, with_result=False) for j in self._jobs.values()]
+            return {"id": rid, "ok": True, "result": {"jobs": jobs}, "main_thread": False}
+        if action == "start":
+            return self._start_job(rid, bound.arguments, wait_s)
+        if action not in ("status", "wait", "cancel"):
+            return self._err(rid, "INVALID", "action must be start, status, wait, cancel or list")
+        job = self._find_job(bound.arguments["job"])
+        if job is None:
+            return self._err(rid, "NOT_FOUND", "no job %r" % (bound.arguments["job"],))
+        if action == "cancel":
+            if job["state"] == "running":
+                job["cancel"] = True
+                job["event"].wait(timeout=5)
+        elif action == "wait":
+            try:
+                limit = min(max(float(bound.arguments["for_s"] or 0), 0.0), MAX_JOB_WAIT_S)
+            except (TypeError, ValueError):
+                return self._err(rid, "BAD_ARGS", "for_s must be a number")
+            job["event"].wait(timeout=limit)
+        return {"id": rid, "ok": True, "result": self._snapshot(job), "main_thread": False}
+
+    def _find_job(self, ident):
+        with self._jobs_lock:
+            if ident is None and self._jobs:
+                return list(self._jobs.values())[-1]
+            return self._jobs.get(str(ident))
+
+    def _start_job(self, rid, a, wait_s):
+        target = a["target"]
+        fn = handlers.OPS.get(target)
+        if fn is None or target in LIGHT_OPS:
+            return self._err(rid, "UNKNOWN_OP", "cannot run %r as a job" % (target,))
+        job_args = a["args"] or {}
+        if not isinstance(job_args, dict):
+            return self._err(rid, "BAD_ARGS", "args must be an object")
+        try:
+            inspect.signature(fn).bind(**job_args)
+        except TypeError as exc:
+            return self._err(rid, "BAD_ARGS", str(exc))
+        if not self._slot.acquire(timeout=max(0.0, wait_s)):
+            return self._err(rid, "BUSY", self._busy_message(), retry_after_s=BUSY_RETRY_S)
+        steps = getattr(fn, "steps", None)
+        gen = steps(**job_args) if steps else self._single_step(fn, job_args)
+        with self._jobs_lock:
+            jid = str(self._next_job)
+            self._next_job += 1
+            job = {
+                "id": jid, "op": target, "state": "running", "gen": gen, "cancel": False,
+                "progress": {"done": 0, "total": 1, "message": "queued"},
+                "started": time.time(), "finished": None, "event": threading.Event(),
+                "result": None, "error": None,
+            }
+            self._jobs[jid] = job
+        if self._timer is not None:
+            self._current = job
+        else:
+            threading.Thread(target=self._thread_job, args=(job,), daemon=True).start()
+        return {"id": rid, "ok": True, "result": self._snapshot(job), "main_thread": self._timer is not None}
+
+    @staticmethod
+    def _single_step(fn, args):
+        yield (0, 1, "running")
+        return fn(**args)
+
+    def _thread_job(self, job):
+        while not self._step(job):
+            pass
+
+    def _step(self, job):
+        """Advance a job by one step. True when it has finished."""
+        if job["state"] != "running":
+            return True
+        if job["cancel"]:
+            try:
+                job["gen"].close()  # runs the op's finally blocks
+            except Exception:
+                pass
+            self._finish(job, "cancelled")
+            return True
+        try:
+            value = next(job["gen"])
+            if isinstance(value, tuple) and len(value) == 3:
+                job["progress"] = {"done": value[0], "total": value[1], "message": value[2]}
+            return False
+        except StopIteration as stop:
+            job["result"] = stop.value
+            self._finish(job, "done")
+        except Exception as exc:
+            job["error"] = error_dict(exc)
+            self._finish(job, "failed")
+        return True
+
+    def _finish(self, job, state):
+        job["state"] = state
+        job["finished"] = time.time()
+        job["event"].set()
+        try:
+            self._slot.release()
+        except RuntimeError:
+            pass
+        with self._jobs_lock:
+            finished = [k for k, j in self._jobs.items() if j["state"] != "running"]
+            for k in finished[:-MAX_FINISHED_JOBS]:
+                del self._jobs[k]
+
+    @staticmethod
+    def _snapshot(job, with_result=True):
+        end = job["finished"] or time.time()
+        out = {
+            "job": job["id"], "op": job["op"], "state": job["state"],
+            "progress": dict(job["progress"]), "elapsed_s": round(end - job["started"], 2),
+        }
+        if with_result and job["state"] == "done":
+            out["result"] = job["result"]
+        if with_result and job["state"] == "failed":
+            out["error"] = job["error"]
+        return out

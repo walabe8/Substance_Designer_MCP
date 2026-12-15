@@ -5,6 +5,11 @@ from tests import _support  # noqa: F401  (sets import paths)
 from sd_mcp.tools import TOOLS
 
 
+def all_ops():
+    from sd_bridge import handlers, server
+    return dict(handlers.OPS, **server.SERVER_OPS)
+
+
 class ToolDefinitions(unittest.TestCase):
     def test_names_are_unique_and_prefixed(self):
         names = [t["name"] for t in TOOLS]
@@ -22,23 +27,20 @@ class ToolDefinitions(unittest.TestCase):
             self.assertTrue(t["description"].strip(), t["name"])
 
     def test_every_tool_maps_to_a_bridge_op(self):
-        from sd_bridge import handlers
         for t in TOOLS:
             if t["op"] is not None:  # sd_sessions is answered by the server itself
-                self.assertIn(t["op"], handlers.OPS, "%s -> %s" % (t["name"], t["op"]))
+                self.assertIn(t["op"], all_ops(), "%s -> %s" % (t["name"], t["op"]))
 
     def test_every_bridge_op_has_a_tool(self):
-        from sd_bridge import handlers
         ops = {t["op"] for t in TOOLS if t["op"] is not None}
-        self.assertEqual(ops, set(handlers.OPS), "an op has no tool, or the reverse")
+        self.assertEqual(ops, set(all_ops()), "an op has no tool, or the reverse")
 
     def test_schema_properties_match_op_parameters(self):
         import inspect
-        from sd_bridge import handlers
         for t in TOOLS:
             if t["op"] is None:
                 continue
-            sig = inspect.signature(handlers.OPS[t["op"]])
+            sig = inspect.signature(all_ops()[t["op"]])
             params = set(sig.parameters)
             for prop in t["inputSchema"]["properties"]:
                 self.assertIn(prop, params, "%s: schema has %r but %s() does not" % (t["name"], prop, t["op"]))

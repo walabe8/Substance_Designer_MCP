@@ -83,6 +83,22 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
 - After upgrading, restart Designer and run `sd-mcp bridge install`. A newer
   `sd-mcp` cannot see an older bridge, which used a different port file.
 
+## Long jobs
+
+Slow work, such as a large export or a cook, can run as a background job with
+`sd_jobs`:
+
+- `action: "start"`, `target: "export_textures"`, `args: {...}` returns a job id
+  at once.
+- `action: "wait"` with `for_s` (up to 120) returns when the job finishes, or
+  its progress if it does not. `status` does not wait. `list` shows recent jobs.
+- `action: "cancel"` stops it between steps and runs its cleanup, so a
+  cancelled export puts the graph's size and format back. One long single step,
+  such as a very large compute, cannot be interrupted until it ends.
+- A job holds the one-request slot, so other tools fail with `BUSY` until it
+  ends. `sd_ping` and `sd_jobs` still work.
+- Finished jobs are kept for a while (the last 50).
+
 ## Tests
 
 No Designer needed. From this folder:
