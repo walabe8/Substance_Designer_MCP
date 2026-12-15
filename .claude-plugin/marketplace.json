@@ -1,0 +1,11 @@
+{
+  "name": "substance-designer-mcp",
+  "owner": { "name": "local" },
+  "plugins": [
+    {
+      "name": "substance-designer",
+      "source": "./",
+      "description": "Drive Adobe Substance 3D Designer over MCP, with material-artist skills."
+    }
+  ]
+}

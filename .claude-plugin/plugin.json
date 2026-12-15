@@ -1,0 +1,12 @@
+{
+  "name": "substance-designer",
+  "displayName": "Substance 3D Designer",
+  "description": "Drive Adobe Substance 3D Designer over MCP, with the substance-designer-artist and image-to-substance skills.",
+  "keywords": ["substance", "designer", "mcp", "materials", "pbr"],
+  "mcpServers": {
+    "substance-designer": {
+      "command": "uvx",
+      "args": ["--from", "${CLAUDE_PLUGIN_ROOT}", "sd-mcp"]
+    }
+  }
+}

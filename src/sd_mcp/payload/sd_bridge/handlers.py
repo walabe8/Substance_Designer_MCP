@@ -1,0 +1,816 @@
+"""Operations the bridge exposes. Each returns JSON-serialisable data.
+
+The sd API calls below are written from memory of Designer's Python API and
+are guarded: each lookup degrades to None instead of raising. Verify names
+against the installed Designer's API docs and tighten as you go.
+"""
+
+import contextlib
+import io
+import json
+import platform
+import sys
+
+try:
+    import sd
+except ImportError:  # running outside Designer (tests)
+    sd = None
+
+
+def _call(obj, name, *a, default=None):
+    fn = getattr(obj, name, None)
+    if fn is None:
+        return default
+    try:
+        return fn(*a)
+    except Exception:
+        return default
+
+
+def _app():
+    if sd is None:
+        return None
+    return sd.getContext().getSDApplication()
+
+
+def ping():
+    app = _app()
+    return {
+        "in_designer": app is not None,
+        "designer_version": _call(app, "getVersion") if app else None,
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+    }
+
+
+def _plain(v):
+    """Turn an sd value or base type into JSON-friendly data."""
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    getter = getattr(v, "get", None)
+    if getter is not None:
+        try:
+            return _plain(getter())
+        except Exception:
+            pass
+    if hasattr(v, "r") and hasattr(v, "g") and hasattr(v, "b"):
+        return [getattr(v, k) for k in ("r", "g", "b", "a") if hasattr(v, k)]
+    if hasattr(v, "x") and hasattr(v, "y"):
+        return [getattr(v, k) for k in ("x", "y", "z", "w") if hasattr(v, k)]
+    return repr(v)
+
+
+def _usage_names(arr):
+    names = []
+    for i in range(_call(arr, "getSize", default=0) or 0):
+        u = _plain_usage(arr.getItem(i))
+        if u:
+            names.append(u)
+    return names
+
+
+def _plain_usage(item):
+    usage = _call(item, "get") or item
+    for name in ("name", "getName"):
+        attr = getattr(usage, name, None)
+        if attr is not None:
+            return attr() if callable(attr) else attr
+    return repr(usage)
+
+
+def _props(obj, category):
+    props = _call(obj, "getProperties", category)
+    n = _call(props, "getSize", default=0) if props is not None else 0
+    return [props.getItem(i) for i in range(n)]
+
+
+def _node_summary(node):
+    cat = sd.api.sdproperty.SDPropertyCategory
+    definition = _call(node, "getDefinition")
+    out = {
+        "id": _call(node, "getIdentifier"),
+        "definition": _call(definition, "getId") if definition else None,
+        "position": str(_call(node, "getPosition")),
+    }
+    inputs = []
+    for prop in _props(node, cat.Input):
+        conns = _call(node, "getPropertyConnections", prop)
+        for j in range(_call(conns, "getSize", default=0) if conns is not None else 0):
+            c = conns.getItem(j)
+            src = _call(c, "getInputPropertyNode")
+            src_prop = _call(c, "getInputProperty")
+            inputs.append({
+                "input": prop.getId(),
+                "from_node": _call(src, "getIdentifier") if src else None,
+                "from_output": _call(src_prop, "getId") if src_prop else None,
+            })
+    if inputs:
+        out["inputs"] = inputs
+    if out["definition"] == "sbs::compositing::output":
+        ann = cat.Annotation
+        info = {}
+        for key in ("identifier", "label", "group"):
+            p = _call(node, "getPropertyFromId", key, ann)
+            if p is not None:
+                info[key] = _plain(_call(node, "getPropertyValue", p))
+        p = _call(node, "getPropertyFromId", "usages", ann)
+        if p is not None:
+            info["usages"] = _usage_names(_call(node, "getPropertyValue", p))
+        out["output"] = info
+    return out
+
+
+def _graph_params(graph):
+    cat = sd.api.sdproperty.SDPropertyCategory
+    params = []
+    for prop in _props(graph, cat.Input):
+        params.append({
+            "id": prop.getId(),
+            "label": _call(prop, "getLabel"),
+            "value": _plain(_call(graph, "getPropertyValue", prop)),
+        })
+    return params
+
+
+def _graph_summary(graph, include_nodes, node_limit):
+    out = {
+        "id": _call(graph, "getIdentifier"),
+        "class": type(graph).__name__,
+        "parameters": _graph_params(graph),
+    }
+    nodes = _call(graph, "getNodes", default=None)
+    count = _call(nodes, "getSize", default=None) if nodes is not None else None
+    out["node_count"] = count
+    if include_nodes and count:
+        out["nodes"] = []
+        for i in range(min(count, node_limit)):
+            out["nodes"].append(_node_summary(nodes.getItem(i)))
+        out["truncated"] = count > node_limit
+    return out
+
+
+def inspect(include_nodes=False, node_limit=200):
+    """List user packages and their graphs. Ask for nodes only when needed."""
+    app = _app()
+    if app is None:
+        return {"packages": [], "note": "not running inside Designer"}
+    mgr = _call(app, "getPackageMgr")
+    pkgs = _call(mgr, "getUserPackages") if mgr else None
+    result = []
+    size = _call(pkgs, "getSize", default=0) if pkgs is not None else 0
+    for i in range(size):
+        pkg = pkgs.getItem(i)
+        entry = {
+            "file": _call(pkg, "getFilePath"),
+            "graphs": [],
+        }
+        resources = _call(pkg, "getChildrenResources", True)
+        n = _call(resources, "getSize", default=0) if resources is not None else 0
+        for j in range(n):
+            res = resources.getItem(j)
+            if hasattr(res, "getNodes"):
+                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit))
+        result.append(entry)
+    return {"packages": result}
+
+
+def run_python(code):
+    """Run code in Designer with `sd` and `app` in scope.
+
+    Assign to `result` to return a value. Printed output is captured.
+    This runs arbitrary code with the user's privileges, so the server only
+    accepts requests that carry the per-session token.
+    """
+    scope = {"sd": sd, "app": _app(), "result": None}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(compile(code, "<sd_python>", "exec"), scope)
+    value = scope.get("result")
+    try:
+        json.dumps(value)
+    except TypeError:
+        value = repr(value)
+    return {"result": value, "stdout": buf.getvalue()}
+
+
+# ---- build ops -----------------------------------------------------------
+# These change the open package. Each takes a package selector (index in the
+# user package list, or a file path) and a graph identifier.
+
+def _user_packages():
+    mgr = _call(_app(), "getPackageMgr")
+    pkgs = _call(mgr, "getUserPackages")
+    return [pkgs.getItem(i) for i in range(pkgs.getSize())]
+
+
+def _find_package(package):
+    pkgs = _user_packages()
+    if package is None:
+        if len(pkgs) == 1:
+            return pkgs[0]
+        raise ValueError("%d packages open; pass package (index or path)" % len(pkgs))
+    if isinstance(package, int):
+        return pkgs[package]
+    for p in pkgs:
+        if _call(p, "getFilePath") == package:
+            return p
+    raise ValueError("no open package with path %r" % package)
+
+
+def _graphs(pkg):
+    rs = pkg.getChildrenResources(True)
+    return [rs.getItem(i) for i in range(rs.getSize()) if hasattr(rs.getItem(i), "getNodes")]
+
+
+def _find_graph(package, graph):
+    pkg = _find_package(package)
+    graphs = _graphs(pkg)
+    if graph is None:
+        if len(graphs) == 1:
+            return pkg, graphs[0]
+        raise ValueError("pass graph identifier; have %s" % [g.getIdentifier() for g in graphs])
+    for g in graphs:
+        if g.getIdentifier() == graph:
+            return pkg, g
+    raise ValueError("no graph %r; have %s" % (graph, [g.getIdentifier() for g in graphs]))
+
+
+def _find_node(g, node):
+    n = g.getNodeFromId(str(node))
+    if n is None:
+        raise ValueError("no node with id %r" % node)
+    return n
+
+
+def _make_value(prop, value):
+    """Build an SDValue of the right type for prop from plain JSON data."""
+    type_name = type(prop.getType()).__name__          # e.g. SDTypeFloat2
+    suffix = type_name[len("SDType"):]                  # Float2
+    mod = getattr(sd.api, "sdvalue" + suffix.lower())
+    cls = getattr(mod, "SDValue" + suffix)
+    if suffix == "Enum":
+        type_id = prop.getType().getId()
+        if isinstance(value, str) and not value.lstrip("-").isdigit():
+            return cls.sFromValueId(type_id, value)
+        return cls.sFromValue(type_id, int(value))
+    if suffix in ("Float", "Int", "Bool", "String"):
+        conv = {"Float": float, "Int": int, "Bool": bool, "String": str}[suffix]
+        return cls.sNew(conv(value))
+    base = getattr(sd.api.sdbasetypes, suffix.lower(), None) or getattr(sd.api.sdbasetypes, suffix, None)
+    if base is None:
+        raise ValueError("unsupported property type %s" % type_name)
+    conv = float if suffix.startswith("Float") else int
+    return cls.sNew(base(*[conv(x) for x in value]))
+
+
+def new_package(identifier=None):
+    """Create an empty unsaved user package."""
+    mgr = _call(_app(), "getPackageMgr")
+    pkg = mgr.newUserPackage()
+    return {"package": len(_user_packages()) - 1, "file": _call(pkg, "getFilePath")}
+
+
+def new_graph(package=None, identifier="graph"):
+    """Create an empty compositing graph in a package."""
+    pkg = _find_package(package)
+    g = sd.api.SDSBSCompGraph.sNew(pkg)
+    g.setIdentifier(identifier)
+    return {"graph": g.getIdentifier()}
+
+
+def new_node(definition, package=None, graph=None, x=0, y=0):
+    """Add a node, for example definition='sbs::compositing::blend'."""
+    _, g = _find_graph(package, graph)
+    n = g.newNode(definition)
+    if n is None:
+        raise ValueError("could not create node %r" % definition)
+    n.setPosition(sd.api.sdbasetypes.float2(float(x), float(y)))
+    return {"node": n.getIdentifier()}
+
+
+def move_node(node, x, y, package=None, graph=None):
+    _, g = _find_graph(package, graph)
+    _find_node(g, node).setPosition(sd.api.sdbasetypes.float2(float(x), float(y)))
+    return {"node": str(node)}
+
+
+def delete_node(node, package=None, graph=None):
+    _, g = _find_graph(package, graph)
+    g.deleteNode(_find_node(g, node))
+    return {"deleted": str(node)}
+
+
+def connect(from_node, to_node, from_output=None, to_input=None, package=None, graph=None):
+    """Connect an output of from_node to an input of to_node.
+
+    Defaults to the first output and first connectable input."""
+    cat = sd.api.sdproperty.SDPropertyCategory
+    _, g = _find_graph(package, graph)
+    src = _find_node(g, from_node)
+    dst = _find_node(g, to_node)
+    if from_output is None:
+        outs = _props(src, cat.Output)
+        if not outs:
+            raise ValueError("node %s has no outputs" % from_node)
+        from_output = outs[0].getId()
+    if to_input is None:
+        ins = [p for p in _props(dst, cat.Input) if p.isConnectable()]
+        if not ins:
+            raise ValueError("node %s has no connectable inputs" % to_node)
+        to_input = ins[0].getId()
+    src.newPropertyConnectionFromId(from_output, dst, to_input)
+    return {"from": [str(from_node), from_output], "to": [str(to_node), to_input]}
+
+
+def set_param(id, value, node=None, category="input", package=None, graph=None):
+    """Set a property. node=None sets a graph parameter such as $randomseed.
+
+    category is 'input' (default) or 'annotation' (label, identifier, usages...)."""
+    cat = sd.api.sdproperty.SDPropertyCategory
+    _, g = _find_graph(package, graph)
+    target = g if node is None else _find_node(g, node)
+    c = {"input": cat.Input, "annotation": cat.Annotation}[category]
+    prop = target.getPropertyFromId(id, c)
+    if prop is None:
+        raise ValueError("no %s property %r" % (category, id))
+    target.setPropertyValue(prop, _make_value(prop, value))
+    return {"id": id, "value": _plain(target.getPropertyValue(prop))}
+
+
+def save_package(path, package=None):
+    """Save a package to path (.sbs). Never overwrites: fails if path exists."""
+    import os
+    if os.path.exists(path):
+        raise FileExistsError("refusing to overwrite %s; save an increment" % path)
+    pkg = _find_package(package)
+    mgr = _call(_app(), "getPackageMgr")
+    mgr.savePackageAs(pkg, path)
+    return {"saved": path}
+
+
+# ---- capture ---------------------------------------------------------------
+# Designer only exposes textures on output nodes, so capturing an inner node
+# connects it to a temporary output node, computes, saves and deletes that
+# node again. The graph is left as it was found.
+
+def _capture_dir():
+    import os
+    d = os.path.join(os.path.expanduser("~"), ".sd_bridge", "captures")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _new_capture_path(tag):
+    import os
+    import time
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    return os.path.join(_capture_dir(), "%s_%s_%03d.png" % (tag, stamp, int(time.time() * 1000) % 1000))
+
+
+def _qt():
+    try:
+        from PySide6 import QtCore, QtGui
+    except ImportError:
+        from PySide2 import QtCore, QtGui
+    return QtCore, QtGui
+
+
+def _first_output(node):
+    cat = sd.api.sdproperty.SDPropertyCategory
+    outs = _props(node, cat.Output)
+    if not outs:
+        raise ValueError("node %s has no outputs" % _call(node, "getIdentifier"))
+    return outs[0]
+
+
+def _save_texture(g, node, output_id, path):
+    """Save one node's output as a PNG at path. Returns [width, height]."""
+    out_def = _call(_call(node, "getDefinition"), "getId")
+    temp = None
+    try:
+        if out_def == "sbs::compositing::output":
+            holder = node
+        else:
+            temp = g.newNode("sbs::compositing::output")
+            out_id = output_id or _first_output(node).getId()
+            node.newPropertyConnectionFromId(out_id, temp, "inputNodeOutput")
+            holder = temp
+        g.compute()
+        value = holder.getPropertyValue(_first_output(holder))
+        tex = value.get() if value is not None else None
+        if tex is None:
+            raise RuntimeError("no texture for node %s (is it connected and does it cook?)" % node.getIdentifier())
+        tex.save(path)
+        size = tex.getSize()
+        return [int(size.x), int(size.y)]
+    finally:
+        if temp is not None:
+            g.deleteNode(temp)
+
+
+def capture(mode="single", node=None, output=None, size=512, tile=3, package=None, graph=None):
+    """Render images of the graph as PNG files and return their paths.
+
+    mode 'single': one node's output (node required).
+    mode 'tiled':  one node's output repeated tile x tile, to check seams.
+    mode 'sheet':  every output node of the graph in a labelled contact sheet.
+    size is the longest side of the result in pixels.
+    """
+    QtCore, QtGui = _qt()
+    _, g = _find_graph(package, graph)
+    size = max(64, min(int(size), 4096))
+    tile = max(1, min(int(tile), 8))
+
+    if mode in ("single", "tiled"):
+        if node is None:
+            raise ValueError("mode %r needs a node id" % mode)
+        raw = _new_capture_path("raw")
+        _save_texture(g, _find_node(g, node), output, raw)
+        img = QtGui.QImage(raw)
+        if mode == "single":
+            img = img.scaled(size, size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+        else:
+            cell = max(1, size // tile)
+            small = img.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+            canvas = QtGui.QImage(cell * tile, cell * tile, QtGui.QImage.Format_RGBA8888)
+            canvas.fill(0)
+            painter = QtGui.QPainter(canvas)
+            for ix in range(tile):
+                for iy in range(tile):
+                    painter.drawImage(ix * cell, iy * cell, small)
+            painter.end()
+            img = canvas
+        path = _new_capture_path(mode)
+        img.save(path)
+        import os
+        os.remove(raw)
+        return {"path": path, "width": img.width(), "height": img.height(), "mode": mode, "node": str(node)}
+
+    if mode == "sheet":
+        outs = [n for n in (g.getNodes().getItem(i) for i in range(g.getNodes().getSize()))
+                if _call(_call(n, "getDefinition"), "getId") == "sbs::compositing::output"]
+        if not outs:
+            raise ValueError("graph has no output nodes")
+        cols = min(3, len(outs))
+        rows = (len(outs) + cols - 1) // cols
+        cell = max(64, min(size // cols, 512))
+        label_h = 22
+        canvas = QtGui.QImage(cols * cell, rows * (cell + label_h), QtGui.QImage.Format_RGBA8888)
+        canvas.fill(QtGui.QColor(30, 30, 30))
+        painter = QtGui.QPainter(canvas)
+        painter.setPen(QtGui.QColor(230, 230, 230))
+        labels = []
+        import os
+        for k, n in enumerate(outs):
+            raw = _new_capture_path("raw")
+            try:
+                _save_texture(g, n, None, raw)
+                small = QtGui.QImage(raw).scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+                x, y = (k % cols) * cell, (k // cols) * (cell + label_h)
+                painter.drawImage(x, y, small)
+            except Exception as e:  # keep going so one bad output does not hide the rest
+                x, y = (k % cols) * cell, (k // cols) * (cell + label_h)
+                painter.drawText(x + 4, y + 20, "error: %s" % str(e)[:40])
+            finally:
+                if os.path.exists(raw):
+                    os.remove(raw)
+            name = _plain(_call(n, "getPropertyValue", _call(n, "getPropertyFromId", "identifier", sd.api.sdproperty.SDPropertyCategory.Annotation))) or n.getIdentifier()
+            labels.append(name)
+            painter.drawText(x + 4, y + cell + 16, str(name))
+        painter.end()
+        path = _new_capture_path("sheet")
+        canvas.save(path)
+        return {"path": path, "width": canvas.width(), "height": canvas.height(), "mode": "sheet", "outputs": labels}
+
+    raise ValueError("mode must be single, tiled or sheet")
+
+
+# ---- export ----------------------------------------------------------------
+
+BIT_DEPTHS = {"8": 0, "16": 1, "16f": 2, "32f": 3}
+FILE_FORMATS = ("png", "tif", "exr", "tga", "hdr", "jpg")
+
+
+def _safe_name(text):
+    import re
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(text)).strip("_") or "output"
+
+
+def _output_nodes(g):
+    nodes = g.getNodes()
+    return [n for n in (nodes.getItem(i) for i in range(nodes.getSize()))
+            if _call(_call(n, "getDefinition"), "getId") == "sbs::compositing::output"]
+
+
+def export_textures(path, name=None, resolution=1024, bit_depth="16", file_format="png",
+                    tile_size_cm=None, height_range_mm=None, normal_convention=None,
+                    notes=None, package=None, graph=None):
+    """Write every output node of a graph as an image, plus meta.json.
+
+    path must be a new or empty folder. resolution is a power of two from 16
+    to 8192. The graph's $outputsize and $format are set for the export and put
+    back afterwards. tile_size_cm, height_range_mm, normal_convention and notes
+    are recorded in meta.json as given; they are not computed.
+    """
+    import json as _json
+    import math
+    import os
+    import time
+
+    resolution = int(resolution)
+    log2 = int(round(math.log2(resolution)))
+    if 2 ** log2 != resolution or not 4 <= log2 <= 13:
+        raise ValueError("resolution must be a power of two from 16 to 8192")
+    bit_depth = str(bit_depth).lower()
+    if bit_depth not in BIT_DEPTHS:
+        raise ValueError("bit_depth must be one of %s" % sorted(BIT_DEPTHS))
+    file_format = str(file_format).lower().lstrip(".")
+    if file_format not in FILE_FORMATS:
+        raise ValueError("file_format must be one of %s" % (FILE_FORMATS,))
+    if os.path.isdir(path) and os.listdir(path):
+        raise FileExistsError("refusing to write into non-empty folder %s" % path)
+    os.makedirs(path, exist_ok=True)
+
+    pkg, g = _find_graph(package, graph)
+    name = _safe_name(name or g.getIdentifier())
+    cat = sd.api.sdproperty.SDPropertyCategory
+    meth = sd.api.sdproperty.SDPropertyInheritanceMethod
+    p_size = g.getPropertyFromId("$outputsize", cat.Input)
+    p_fmt = g.getPropertyFromId("$format", cat.Input)
+    saved = [(p, g.getPropertyInheritanceMethod(p), g.getPropertyValue(p)) for p in (p_size, p_fmt)]
+    files = []
+    try:
+        for p in (p_size, p_fmt):
+            g.setPropertyInheritanceMethod(p, meth.Absolute)
+        g.setPropertyValue(p_size, sd.api.sdvalueint2.SDValueInt2.sNew(sd.api.sdbasetypes.int2(log2, log2)))
+        g.setPropertyValue(p_fmt, sd.api.sdvalueenum.SDValueEnum.sFromValue(p_fmt.getType().getId(), BIT_DEPTHS[bit_depth]))
+        g.compute()
+        ann = cat.Annotation
+        for n in _output_nodes(g):
+            ident = _plain(_call(n, "getPropertyValue", _call(n, "getPropertyFromId", "identifier", ann))) or n.getIdentifier()
+            usages_prop = _call(n, "getPropertyFromId", "usages", ann)
+            usages = _usage_names(_call(n, "getPropertyValue", usages_prop)) if usages_prop is not None else []
+            tex = n.getPropertyValue(_first_output(n)).get()
+            if tex is None:
+                raise RuntimeError("output %s produced no texture" % ident)
+            fname = "%s_%s.%s" % (name, _safe_name(ident), file_format)
+            tex.save(os.path.join(path, fname))
+            size = tex.getSize()
+            files.append({"file": fname, "identifier": ident, "usages": usages,
+                          "width": int(size.x), "height": int(size.y), "pixel_format": str(tex.getPixelFormat())})
+    finally:
+        for p, m, v in saved:
+            g.setPropertyValue(p, v)
+            g.setPropertyInheritanceMethod(p, m)
+
+    meta = {
+        "name": name,
+        "graph": g.getIdentifier(),
+        "package": _call(pkg, "getFilePath") or None,
+        "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "designer_version": _call(_app(), "getVersion"),
+        "resolution": resolution,
+        "bit_depth": bit_depth,
+        "file_format": file_format,
+        "tile_size_cm": tile_size_cm,
+        "height_range_mm": height_range_mm,
+        "normal_convention": normal_convention,
+        "notes": notes,
+        "outputs": files,
+    }
+    meta_path = os.path.join(path, "meta.json")
+    with open(meta_path, "w") as f:
+        _json.dump(meta, f, indent=2)
+    return {"dir": path, "meta": meta_path, "files": [x["file"] for x in files], "resolution": resolution,
+            "bit_depth": bit_depth, "file_format": file_format}
+
+
+def export_sbsar(path, package=None):
+    """Cook a saved package to an .sbsar with sbscooker. path is the output folder.
+
+    The package must already be saved as a .sbs: Designer's cooker reads the
+    file on disk, so unsaved changes are not included."""
+    import os
+    import subprocess
+    import sys
+
+    pkg = _find_package(package)
+    src = _call(pkg, "getFilePath")
+    if not src or not os.path.isfile(src):
+        raise ValueError("package has no file on disk; save it first")
+    if _call(pkg, "isModified") if hasattr(pkg, "isModified") else False:
+        raise ValueError("package has unsaved changes; save it first")
+    install = os.path.dirname(os.path.abspath(sys.executable))
+    cooker = os.path.join(install, "sbscooker.exe" if os.name == "nt" else "sbscooker")
+    if not os.path.isfile(cooker):
+        raise FileNotFoundError("sbscooker not found next to Designer at %s" % install)
+    alias = os.path.join(install, "resources", "packages")
+    os.makedirs(path, exist_ok=True)
+    cmd = [cooker, "--inputs", src, "--output-path", path, "--alias", "sbs://" + alias]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    produced = sorted(f for f in os.listdir(path) if f.endswith(".sbsar"))
+    if done.returncode != 0 or not produced:
+        raise RuntimeError("sbscooker failed (%s): %s" % (done.returncode, (done.stderr or done.stdout)[-600:]))
+    return {"dir": path, "sbsar": [os.path.join(path, f) for f in produced]}
+
+
+# ---- compare ---------------------------------------------------------------
+
+_POSITIONS = [["top left", "top", "top right"], ["left", "centre", "right"], ["bottom left", "bottom", "bottom right"]]
+
+
+def _rgba_bytes(img):
+    QtCore, QtGui = _qt()
+    img = img.convertToFormat(QtGui.QImage.Format_RGBA8888)
+    bits = img.constBits()
+    data = bytes(bits)[: img.bytesPerLine() * img.height()]
+    return img.width(), img.height(), img.bytesPerLine(), data
+
+
+def _load_scaled(path, w, h):
+    QtCore, QtGui = _qt()
+    img = QtGui.QImage(path)
+    if img.isNull():
+        raise ValueError("cannot read image %s" % path)
+    return img, img.scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+
+
+def _lum(r, g, b):
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def compare(reference, candidate=None, node=None, output=None, size=512, out_dir=None, package=None, graph=None):
+    """Put a candidate image beside a reference and measure the differences.
+
+    candidate is an image path, or give node (with package and graph) to
+    render that node's output first. Writes a folder with reference.png,
+    candidate.png, diff.png, sheet.png and metrics.json, and returns the
+    numbers plus the three largest differences in plain words.
+    Images are compared as 8-bit sRGB values after scaling to a common size,
+    so this judges look, not physical accuracy.
+    """
+    import json as _json
+    import os
+    import time
+
+    QtCore, QtGui = _qt()
+    size = max(64, min(int(size), 2048))
+    if candidate is None:
+        if node is None:
+            raise ValueError("give candidate (a path) or node")
+        _, g = _find_graph(package, graph)
+        candidate = _new_capture_path("cand")
+        _save_texture(g, _find_node(g, node), output, candidate)
+
+    ref_full = QtGui.QImage(reference)
+    if ref_full.isNull():
+        raise ValueError("cannot read reference %s" % reference)
+    scale = min(1.0, float(size) / max(ref_full.width(), ref_full.height()))
+    w = max(8, int(round(ref_full.width() * scale)))
+    h = max(8, int(round(ref_full.height() * scale)))
+    # Analysis runs on a smaller copy to keep the pure-Python loops quick.
+    aw, ah = (w, h) if max(w, h) <= 256 else (max(8, w * 256 // max(w, h)), max(8, h * 256 // max(w, h)))
+    ref_img, ref_a = _load_scaled(reference, aw, ah)
+    cand_img, cand_a = _load_scaled(candidate, aw, ah)
+    cand_full = QtGui.QImage(candidate)
+    aspect_note = None
+    if abs((cand_full.width() / float(cand_full.height())) - (ref_full.width() / float(ref_full.height()))) > 0.05:
+        aspect_note = "candidate and reference have different aspect ratios; the candidate was stretched to match"
+
+    _, _, bpl_r, dr = _rgba_bytes(ref_a)
+    _, _, bpl_c, dc = _rgba_bytes(cand_a)
+    n = aw * ah
+    sum_r = [0.0] * 3
+    sum_c = [0.0] * 3
+    abs_d = [0.0] * 3
+    sq_d = 0.0
+    lum_r = lum_c = lum_r2 = lum_c2 = 0.0
+    grad_r = grad_c = 0.0
+    gx, gy = 4, 4
+    cell_abs = [[0.0] * gx for _ in range(gy)]
+    cell_sgn = [[0.0] * gx for _ in range(gy)]
+    cell_n = [[0] * gx for _ in range(gy)]
+    heat = bytearray(aw * ah * 4)
+    for y in range(ah):
+        row_r = y * bpl_r
+        row_c = y * bpl_c
+        prev_lr = prev_lc = None
+        cy = min(gy - 1, y * gy // ah)
+        for x in range(aw):
+            i = row_r + x * 4
+            j = row_c + x * 4
+            r1, g1, b1 = dr[i], dr[i + 1], dr[i + 2]
+            r2, g2, b2 = dc[j], dc[j + 1], dc[j + 2]
+            sum_r[0] += r1; sum_r[1] += g1; sum_r[2] += b1
+            sum_c[0] += r2; sum_c[1] += g2; sum_c[2] += b2
+            d0, d1, d2 = abs(r2 - r1), abs(g2 - g1), abs(b2 - b1)
+            abs_d[0] += d0; abs_d[1] += d1; abs_d[2] += d2
+            sq_d += d0 * d0 + d1 * d1 + d2 * d2
+            l1 = _lum(r1, g1, b1)
+            l2 = _lum(r2, g2, b2)
+            lum_r += l1; lum_c += l2; lum_r2 += l1 * l1; lum_c2 += l2 * l2
+            if prev_lr is not None:
+                grad_r += abs(l1 - prev_lr)
+                grad_c += abs(l2 - prev_lc)
+            prev_lr, prev_lc = l1, l2
+            cx = min(gx - 1, x * gx // aw)
+            cell_abs[cy][cx] += (d0 + d1 + d2) / 3.0
+            cell_sgn[cy][cx] += l2 - l1
+            cell_n[cy][cx] += 1
+            m = (d0 + d1 + d2) / 3.0
+            k = (y * aw + x) * 4
+            heat[k] = min(255, int(m * 4))
+            heat[k + 1] = min(255, int(max(0, m * 4 - 255)))
+            heat[k + 2] = 0
+            heat[k + 3] = 255
+    mean_r = [v / n for v in sum_r]
+    mean_c = [v / n for v in sum_c]
+    mad = [v / n for v in abs_d]
+    rmse = (sq_d / (3.0 * n)) ** 0.5
+    ml_r, ml_c = lum_r / n, lum_c / n
+    sd_r = max(0.0, lum_r2 / n - ml_r * ml_r) ** 0.5
+    sd_c = max(0.0, lum_c2 / n - ml_c * ml_c) ** 0.5
+    gr, gc = grad_r / n, grad_c / n
+
+    findings = []  # (score, text)
+    dl = (ml_c - ml_r) / 255.0 * 100.0
+    if abs(dl) >= 2:
+        findings.append((abs(dl) / 100.0, "Overall brightness: the candidate is %s by %.0f%% of the full range." % ("lighter" if dl > 0 else "darker", abs(dl))))
+    if sd_r > 1 and abs(sd_c / sd_r - 1) >= 0.15:
+        findings.append((abs(sd_c / sd_r - 1) * 0.5, "Contrast: the candidate has %s tonal spread (%.0f%% of the reference)." % ("more" if sd_c > sd_r else "less", 100.0 * sd_c / sd_r)))
+    for k, name in enumerate(("red", "green", "blue")):
+        dk = (mean_c[k] - mean_r[k]) - (ml_c - ml_r)
+        if abs(dk) >= 6:
+            findings.append((abs(dk) / 255.0 * 2, "Colour: the candidate has %s %s than the reference (%.0f levels, after brightness)." % ("more" if dk > 0 else "less", name, abs(dk))))
+    if gr > 0.5 and abs(gc / gr - 1) >= 0.3:
+        findings.append((abs(gc / gr - 1) * 0.3, "Fine detail: the candidate has %s pixel-to-pixel variation (%.0f%% of the reference)." % ("more" if gc > gr else "less", 100.0 * gc / gr)))
+    cells = []
+    for cy in range(gy):
+        for cx in range(gx):
+            cnt = max(1, cell_n[cy][cx])
+            cells.append((cell_abs[cy][cx] / cnt, cell_sgn[cy][cx] / cnt, cy, cx))
+    cells.sort(reverse=True)
+    for mean_abs, sgn, cy, cx in cells[:3]:
+        if mean_abs >= 8:
+            pos = _POSITIONS[min(2, cy * 3 // gy)][min(2, cx * 3 // gx)]
+            findings.append((mean_abs / 255.0, "Region: the %s of the image differs by %.0f levels on average, and the candidate is %s there." % (pos, mean_abs, "lighter" if sgn > 0 else "darker")))
+    findings.sort(reverse=True)
+    top = [t for _, t in findings[:3]]
+    if aspect_note:
+        top.append(aspect_note)
+
+    metrics = {
+        "analysis_size": [aw, ah],
+        "mean_rgb_reference": [round(v, 1) for v in mean_r],
+        "mean_rgb_candidate": [round(v, 1) for v in mean_c],
+        "mean_abs_diff_rgb": [round(v, 2) for v in mad],
+        "mean_abs_diff": round(sum(mad) / 3.0, 2),
+        "rmse": round(rmse, 2),
+        "luminance_mean": [round(ml_r, 1), round(ml_c, 1)],
+        "luminance_std": [round(sd_r, 1), round(sd_c, 1)],
+        "detail_ratio_candidate_to_reference": round(gc / gr, 3) if gr > 0 else None,
+        "largest_differences": top or ["No difference above the reporting thresholds."],
+    }
+
+    out_dir = out_dir or os.path.join(_capture_dir(), "compare_" + time.strftime("%Y%m%d_%H%M%S"))
+    os.makedirs(out_dir, exist_ok=True)
+    ref_view = ref_full.scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+    cand_view = QtGui.QImage(candidate).scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+    diff_small = QtGui.QImage(bytes(heat), aw, ah, aw * 4, QtGui.QImage.Format_RGBA8888).copy()
+    diff_view = diff_small.scaled(w, h, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.FastTransformation)
+    ref_view.save(os.path.join(out_dir, "reference.png"))
+    cand_view.save(os.path.join(out_dir, "candidate.png"))
+    diff_view.save(os.path.join(out_dir, "diff.png"))
+    label_h = 22
+    sheet = QtGui.QImage(w * 3, h + label_h, QtGui.QImage.Format_RGBA8888)
+    sheet.fill(QtGui.QColor(30, 30, 30))
+    painter = QtGui.QPainter(sheet)
+    painter.setPen(QtGui.QColor(230, 230, 230))
+    for k, (view, label) in enumerate(((ref_view, "reference"), (cand_view, "candidate"), (diff_view, "difference (brighter = larger)"))):
+        painter.drawImage(k * w, 0, view)
+        painter.drawText(k * w + 4, h + 16, label)
+    painter.end()
+    sheet_path = os.path.join(out_dir, "sheet.png")
+    sheet.save(sheet_path)
+    with open(os.path.join(out_dir, "metrics.json"), "w") as f:
+        _json.dump(dict(metrics, reference=reference, candidate=candidate), f, indent=2)
+    return dict(metrics, dir=out_dir, path=sheet_path)
+
+
+OPS = {
+    "ping": ping,
+    "inspect": inspect,
+    "python": run_python,
+    "new_package": new_package,
+    "new_graph": new_graph,
+    "new_node": new_node,
+    "move_node": move_node,
+    "delete_node": delete_node,
+    "connect": connect,
+    "set_param": set_param,
+    "save_package": save_package,
+    "capture": capture,
+    "export_textures": export_textures,
+    "export_sbsar": export_sbsar,
+    "compare": compare,
+}
