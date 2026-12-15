@@ -282,9 +282,14 @@ def new_graph(package=None, identifier="graph"):
 
 
 def new_node(definition, package=None, graph=None, x=0, y=0):
-    """Add a node, for example definition='sbs::compositing::blend'."""
+    """Add a node. definition is an atomic id such as 'sbs::compositing::blend'
+    or a library id such as 'lib::noise_perlin_noise::perlin_noise'; find ids
+    with node_types."""
     _, g = _find_graph(package, graph)
-    n = g.newNode(definition)
+    if definition.startswith("lib::"):
+        n = _new_library_node(g, definition)
+    else:
+        n = g.newNode(definition)
     if n is None:
         raise ValueError("could not create node %r" % definition)
     n.setPosition(sd.api.sdbasetypes.float2(float(x), float(y)))
@@ -663,6 +668,296 @@ def export_sbsar(path, package=None):
     return {"dir": path, "sbsar": [os.path.join(path, f) for f in produced]}
 
 
+# ---- node types ------------------------------------------------------------
+# Two kinds of node exist. "atomic" nodes (blend, blur, levels, ...) are built
+# into Designer and come from the API. "library" nodes (noises, generators,
+# filters) are .sbs packages in the install's resources/packages folder; their
+# labels, tags and parameter ranges are read from the XML on disk, which needs
+# no Designer, and their parameter types from the API when it is there.
+
+_ATOMIC_CACHE = None
+_LIBRARY_CACHE = {"stamp": None, "entries": []}
+_GRAPH_RE = None
+
+
+def _library_dir():
+    import os
+    import sys
+    override = os.environ.get("SD_MCP_LIBRARY_DIR")
+    if override:
+        return override if os.path.isdir(override) else None
+    d = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "resources", "packages")
+    return d if os.path.isdir(d) else None
+
+
+def _xml_attrs(text):
+    import html
+    import re
+    out = {}
+    for key, value in re.findall(r'<(\w+) v="([^"]*)"/>', text):
+        out.setdefault(key, html.unescape(value))
+    return out
+
+
+def _library_graphs(path):
+    """[(graph id, attrs dict, xml segment)] for one .sbs file."""
+    import re
+    global _GRAPH_RE
+    if _GRAPH_RE is None:
+        _GRAPH_RE = re.compile(r'<graph><identifier v="([^"]+)"/><uid v="\d+"/><attributes>(.*?)</attributes>', re.S)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    found = list(_GRAPH_RE.finditer(text))
+    out = []
+    for i, m in enumerate(found):
+        end = found[i + 1].start() if i + 1 < len(found) else len(text)
+        out.append((m.group(1), _xml_attrs(m.group(2)), text[m.end():end]))
+    return out
+
+
+def _library_index():
+    import os
+    d = _library_dir()
+    if not d:
+        return []
+    names = sorted(n for n in os.listdir(d) if n.endswith(".sbs"))
+    stamp = (d, len(names), os.path.getmtime(d))
+    if _LIBRARY_CACHE["stamp"] == stamp:
+        return _LIBRARY_CACHE["entries"]
+    entries = []
+    for name in names:
+        stem = name[:-4]
+        try:
+            graphs = _library_graphs(os.path.join(d, name))
+        except OSError:
+            continue
+        for gid, attrs, _ in graphs:
+            entries.append({
+                "id": "lib::%s::%s" % (stem, gid), "kind": "library", "package": stem, "graph": gid,
+                "label": attrs.get("label") or gid, "category": attrs.get("category"),
+                "tags": attrs.get("tags"), "author": attrs.get("author"),
+                "description": attrs.get("description"),
+                "hidden_in_library": attrs.get("hideInLibrary") == "1",
+            })
+    _LIBRARY_CACHE["stamp"] = stamp
+    _LIBRARY_CACHE["entries"] = entries
+    return entries
+
+
+def _type_name(prop):
+    return type(prop.getType()).__name__[len("SDType"):]
+
+
+def _enum_options(prop):
+    try:
+        return [{"id": e.getId(), "label": e.getLabel()} for e in prop.getType().getEnumerators()]
+    except Exception:
+        return None
+
+
+def _prop_info(prop, value=None):
+    info = {"id": prop.getId(), "label": _call(prop, "getLabel"), "type": _type_name(prop)}
+    default = _call(prop, "getDefaultValue") if value is None else value
+    if default is not None:
+        info["default"] = _plain(default)
+    options = _enum_options(prop) if info["type"] == "Enum" else None
+    if options:
+        info["options"] = options
+    return info
+
+
+def _atomic_types():
+    """Atomic node definitions, read once from Designer and kept."""
+    global _ATOMIC_CACHE
+    if _ATOMIC_CACHE is not None:
+        return _ATOMIC_CACHE
+    app = _app()
+    if app is None:
+        return []
+    cat = sd.api.sdproperty.SDPropertyCategory
+    mgr = app.getPackageMgr()
+    pkg = mgr.newUserPackage()
+    out = []
+    try:
+        g = sd.api.SDSBSCompGraph.sNew(pkg)
+        defs = g.getNodeDefinitions()
+        for i in range(defs.getSize()):
+            d = defs.getItem(i)
+            entry = {"id": d.getId(), "kind": "atomic", "label": _call(d, "getLabel"),
+                     "description": _call(d, "getDescription"), "inputs": [], "outputs": [], "parameters": []}
+            for prop in _props(d, cat.Input):
+                if prop.getId().startswith("$"):
+                    continue
+                (entry["inputs"] if prop.isConnectable() else entry["parameters"]).append(_prop_info(prop))
+            for prop in _props(d, cat.Output):
+                entry["outputs"].append({"id": prop.getId(), "label": _call(prop, "getLabel")})
+            out.append(entry)
+    finally:
+        mgr.unloadUserPackage(pkg)
+    _ATOMIC_CACHE = out
+    return out
+
+
+def _score(entry, tokens, phrase):
+    label = (entry.get("label") or "").lower()
+    ident = entry["id"].lower()
+    tags = ((entry.get("tags") or "") + " " + (entry.get("category") or "")).lower()
+    desc = (entry.get("description") or "").lower()
+    score = 0
+    for t in tokens:
+        hit = 0
+        if t in label:
+            hit += 30
+        if t in ident:
+            hit += 20
+        if t in tags:
+            hit += 10
+        if t in desc:
+            hit += 3
+        if hit == 0:
+            return 0
+        score += hit
+    if label == phrase:
+        score += 100
+    elif label.startswith(phrase):
+        score += 40
+    return score
+
+
+def node_types(query=None, kind="all", category=None, limit=25, include_hidden=True):
+    """Search node types by words in their id, label, tags, category or description.
+
+    kind is 'atomic' (built in), 'library' (Designer's node library) or 'all'.
+    Use the returned id with new_node. Read the full parameter list of one with
+    node_type."""
+    if kind not in ("all", "atomic", "library"):
+        raise ValueError("kind must be all, atomic or library")
+    limit = max(1, min(int(limit), 200))
+    pool = []
+    if kind in ("all", "atomic"):
+        pool += _atomic_types()
+    if kind in ("all", "library"):
+        pool += _library_index()
+    if category:
+        pool = [e for e in pool if (e.get("category") or "").lower() == str(category).lower()]
+    if not include_hidden:
+        pool = [e for e in pool if not e.get("hidden_in_library")]
+    phrase = (query or "").strip().lower()
+    tokens = phrase.split()
+    if tokens:
+        scored = [(_score(e, tokens, phrase), e) for e in pool]
+        ranked = [e for sc, e in sorted(scored, key=lambda x: (-x[0], (x[1].get("label") or "").lower())) if sc > 0]
+    else:
+        ranked = sorted(pool, key=lambda e: (e["kind"], (e.get("label") or "").lower()))
+    results = []
+    for e in ranked[:limit]:
+        item = {k: e.get(k) for k in ("id", "kind", "label", "category", "tags", "package", "hidden_in_library") if e.get(k) is not None}
+        if e.get("description"):
+            item["description"] = e["description"][:160]
+        results.append(item)
+    categories = sorted({e["category"] for e in pool if e.get("category")})
+    return {"total": len(ranked), "shown": len(results), "results": results, "library_categories": categories}
+
+
+def _library_params_from_xml(segment):
+    import html
+    import re
+    params = []
+    for m in re.finditer(r'<paraminput><identifier v="([^"]+)"/>(.*?)</paraminput>', segment, re.S):
+        body = m.group(2)
+        attrs = _xml_attrs(body.split("<type", 1)[0])
+        options = dict(re.findall(r'<option><name v="(\w+)"/><value v="([^"]*)"/></option>', body))
+        item = {"id": m.group(1), "label": attrs.get("label") or m.group(1)}
+        for key in ("min", "max", "step", "default"):
+            if key in options:
+                item[key] = html.unescape(options[key])
+        if attrs.get("group"):
+            item["group"] = attrs["group"]
+        params.append(item)
+    return params
+
+
+def node_type(id):
+    """Describe one node type: its inputs, outputs and parameters with defaults and ranges."""
+    for entry in _atomic_types():
+        if entry["id"] == id:
+            return entry
+    entry = next((e for e in _library_index() if e["id"] == id), None)
+    if entry is None:
+        raise ValueError("no node type %r; search with node_types" % id)
+    import os
+    graphs = _library_graphs(os.path.join(_library_dir(), entry["package"] + ".sbs"))
+    segment = next(seg for gid, _, seg in graphs if gid == entry["graph"])
+    detail = dict(entry)
+    detail["parameters"] = _library_params_from_xml(segment)
+    app = _app()
+    if app is not None:  # types, enum options and current defaults need the API
+        try:
+            with _library_graph(entry) as graph:
+                cat = sd.api.sdproperty.SDPropertyCategory
+                by_id = {p["id"]: p for p in detail["parameters"]}
+                for prop in _props(graph, cat.Input):
+                    if prop.getId().startswith("$"):
+                        continue
+                    info = by_id.setdefault(prop.getId(), {"id": prop.getId(), "label": _call(prop, "getLabel")})
+                    info.update({k: v for k, v in _prop_info(prop, _call(graph, "getPropertyValue", prop)).items() if k not in ("id", "label")})
+                detail["parameters"] = list(by_id.values())
+                detail["inputs"] = [_plain(x) for x in _array_items(_call(graph, "getInputIdentifiers"))]
+                detail["outputs"] = [_plain(x) for x in _array_items(_call(graph, "getOutputIdentifiers"))]
+        except Exception as exc:  # keep the XML answer rather than fail
+            detail["api_note"] = "types unavailable: %s" % exc
+    detail["how_to_use"] = "new_node with definition=%r" % id
+    return detail
+
+
+def _array_items(arr):
+    if arr is None:
+        return []
+    return [arr.getItem(i) for i in range(_call(arr, "getSize", default=0) or 0)]
+
+
+class _library_graph:
+    """Context manager: the graph resource of a library node, loading its
+    package for the moment if it is not already open."""
+
+    def __init__(self, entry):
+        self.entry = entry
+        self.loaded_here = None
+
+    def __enter__(self):
+        import os
+        path = os.path.join(_library_dir(), self.entry["package"] + ".sbs")
+        mgr = _app().getPackageMgr()
+        pkg = None
+        try:
+            pkg = mgr.getUserPackageFromFilePath(path)
+        except Exception:
+            pkg = None
+        if pkg is None:
+            pkg = mgr.loadUserPackage(path)
+            self.loaded_here = pkg
+        self.mgr = mgr
+        for res in _graphs(pkg):
+            if res.getIdentifier() == self.entry["graph"]:
+                return res
+        raise ValueError("graph %r not found in %s" % (self.entry["graph"], path))
+
+    def __exit__(self, *exc):
+        if self.loaded_here is not None:
+            self.mgr.unloadUserPackage(self.loaded_here)
+
+
+def _new_library_node(g, definition):
+    entry = next((e for e in _library_index() if e["id"] == definition), None)
+    if entry is None:
+        raise ValueError("no library node %r; search with node_types" % definition)
+    with _library_graph(entry) as resource:
+        node = g.newInstanceNode(resource)
+    if node is None:
+        raise ValueError("could not create node %r" % definition)
+    return node
+
+
 # ---- compare ---------------------------------------------------------------
 
 _POSITIONS = [["top left", "top", "top right"], ["left", "centre", "right"], ["bottom left", "bottom", "bottom right"]]
@@ -862,4 +1157,6 @@ OPS = {
     "export_textures": export_textures,
     "export_sbsar": export_sbsar,
     "compare": compare,
+    "node_types": node_types,
+    "node_type": node_type,
 }

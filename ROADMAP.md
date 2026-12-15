@@ -5,10 +5,10 @@ Ordered roughly by value.
 
 ## Exists (v0.1)
 
-- stdio MCP server with 17 tools: ping, inspect, python, new_package,
+- stdio MCP server with 19 tools: ping, inspect, python, new_package,
   new_graph, new_node, move_node, delete_node, connect, set_param,
   save_package, capture, export_textures, export_sbsar, compare, sessions,
-  jobs.
+  jobs, node_types, node_type.
 - Bridge plugin inside Designer: localhost-only, per-session token, requests
   run on the main thread.
 - `sd-mcp bridge install` and `bridge status`.
@@ -16,7 +16,7 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 94 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 113 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
   acceptance script that drives a live Designer, and tests for the capture,
@@ -58,7 +58,12 @@ Ordered roughly by value.
 
 ## Tool coverage
 
-- Node type search and docs lookup (`sd_node_type`, `sd_docs`).
+- Node types: done for search and parameters. `sd_node_types` searches the 29
+  built-in nodes and about 800 library graphs by label, tags, category and
+  description; `sd_node_type` gives inputs, outputs, parameter types, defaults,
+  ranges and enum options; `sd_new_node` accepts library ids. Still to do:
+  function-graph nodes, MDL nodes, and Designer's built-in help text, which the
+  API does not expose.
 - Function graphs, graph inputs, exposed parameters, frames, comments and
   node colours, so the skills' layout conventions can be applied by tool.
 - Instancing subgraphs, MDL and non-compositing graph types.

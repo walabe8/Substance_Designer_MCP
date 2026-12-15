@@ -24,7 +24,7 @@ import time
 
 # Ops that do not change a package. capture adds and removes a temporary
 # output node, and compare writes only into the captures folder.
-READ_OPS = frozenset({"ping", "inspect", "capture", "compare"})
+READ_OPS = frozenset({"ping", "inspect", "capture", "compare", "node_types", "node_type"})
 # Always available. jobs is checked against the op it would start.
 ALWAYS_OPS = frozenset({"ping", "jobs", "rotate_token"})
 CODE_OPS = frozenset({"python"})
