@@ -484,13 +484,30 @@ def _save_texture(g, node, output_id, path):
             g.deleteNode(temp)
 
 
+def _compose(img, mode, size, tile, QtCore, QtGui):
+    """The image for mode 'single' (fit inside size) or 'tiled' (tile x tile)."""
+    if mode == "single":
+        return img.scaled(size, size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+    cell = max(1, size // tile)
+    small = img.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+    canvas = QtGui.QImage(cell * tile, cell * tile, QtGui.QImage.Format_RGBA8888)
+    canvas.fill(0)
+    painter = QtGui.QPainter(canvas)
+    for ix in range(tile):
+        for iy in range(tile):
+            painter.drawImage(ix * cell, iy * cell, small)
+    painter.end()
+    return canvas
+
+
 def capture(mode="single", node=None, output=None, size=512, tile=3, package=None, graph=None):
     """Render images of the graph as PNG files and return their paths.
 
     mode 'single': one node's output (node required).
     mode 'tiled':  one node's output repeated tile x tile, to check seams.
     mode 'sheet':  every output node of the graph in a labelled contact sheet.
-    size is the longest side of the result in pixels.
+    size is the longest side of the result in pixels (a tiled result is
+    tile times size // tile, so it can be a little smaller).
     """
     QtCore, QtGui = _qt()
     _, g = _find_graph(package, graph)
@@ -501,25 +518,18 @@ def capture(mode="single", node=None, output=None, size=512, tile=3, package=Non
         if node is None:
             raise ValueError("mode %r needs a node id" % mode)
         raw = _new_capture_path("raw")
-        _save_texture(g, _find_node(g, node), output, raw)
-        img = QtGui.QImage(raw)
-        if mode == "single":
-            img = img.scaled(size, size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
-        else:
-            cell = max(1, size // tile)
-            small = img.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
-            canvas = QtGui.QImage(cell * tile, cell * tile, QtGui.QImage.Format_RGBA8888)
-            canvas.fill(0)
-            painter = QtGui.QPainter(canvas)
-            for ix in range(tile):
-                for iy in range(tile):
-                    painter.drawImage(ix * cell, iy * cell, small)
-            painter.end()
-            img = canvas
+        try:
+            _save_texture(g, _find_node(g, node), output, raw)
+            img = QtGui.QImage(raw)
+            if img.isNull():
+                raise RuntimeError("Designer saved a texture that cannot be read back: %s" % raw)
+            img = _compose(img, mode, size, tile, QtCore, QtGui)
+        finally:
+            import os
+            if os.path.exists(raw):
+                os.remove(raw)
         path = _new_capture_path(mode)
         img.save(path)
-        import os
-        os.remove(raw)
         return {"path": path, "width": img.width(), "height": img.height(), "mode": mode, "node": str(node)}
 
     if mode == "sheet":
@@ -596,6 +606,24 @@ def _safe_name(text):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(text)).strip("_") or "output"
 
 
+def _validate_export_args(resolution, bit_depth, file_format):
+    """Check export settings. Returns (resolution, log2, bit_depth, file_format)."""
+    import math
+    try:
+        resolution = int(resolution)
+    except (TypeError, ValueError):
+        raise ValueError("resolution must be a whole number, got %r" % (resolution,))
+    if resolution < 1 or resolution & (resolution - 1) or not 4 <= int(math.log2(resolution)) <= 13:
+        raise ValueError("resolution must be a power of two from 16 to 8192, got %d" % resolution)
+    bit_depth = str(bit_depth).lower()
+    if bit_depth not in BIT_DEPTHS:
+        raise ValueError("bit_depth must be one of %s" % sorted(BIT_DEPTHS))
+    file_format = str(file_format).lower().lstrip(".")
+    if file_format not in FILE_FORMATS:
+        raise ValueError("file_format must be one of %s" % (FILE_FORMATS,))
+    return resolution, int(math.log2(resolution)), bit_depth, file_format
+
+
 def _output_nodes(g):
     nodes = g.getNodes()
     return [n for n in (nodes.getItem(i) for i in range(nodes.getSize()))
@@ -614,25 +642,14 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
     are recorded in meta.json as given; they are not computed.
     """
     import json as _json
-    import math
     import os
     import time
 
-    resolution = int(resolution)
-    log2 = int(round(math.log2(resolution)))
-    if 2 ** log2 != resolution or not 4 <= log2 <= 13:
-        raise ValueError("resolution must be a power of two from 16 to 8192")
-    bit_depth = str(bit_depth).lower()
-    if bit_depth not in BIT_DEPTHS:
-        raise ValueError("bit_depth must be one of %s" % sorted(BIT_DEPTHS))
-    file_format = str(file_format).lower().lstrip(".")
-    if file_format not in FILE_FORMATS:
-        raise ValueError("file_format must be one of %s" % (FILE_FORMATS,))
+    resolution, log2, bit_depth, file_format = _validate_export_args(resolution, bit_depth, file_format)
     if os.path.isdir(path) and os.listdir(path):
         raise FileExistsError("refusing to write into non-empty folder %s" % path)
-    os.makedirs(path, exist_ok=True)
-
     pkg, g = _find_graph(package, graph)
+    os.makedirs(path, exist_ok=True)
     name = _safe_name(name or g.getIdentifier())
     cat = sd.api.sdproperty.SDPropertyCategory
     meth = sd.api.sdproperty.SDPropertyInheritanceMethod
@@ -1164,11 +1181,13 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
 
     QtCore, QtGui = _qt()
     size = max(64, min(int(size), 2048))
+    temp_candidate = None
     if candidate is None:
         if node is None:
             raise ValueError("give candidate (a path) or node")
         _, g = _find_graph(package, graph)
         candidate = _new_capture_path("cand")
+        temp_candidate = candidate
         _save_texture(g, _find_node(g, node), output, candidate)
 
     ref_full = QtGui.QImage(reference)
@@ -1212,6 +1231,11 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
     painter.end()
     sheet_path = os.path.join(out_dir, "sheet.png")
     sheet.save(sheet_path)
+    if temp_candidate is not None:
+        # The rendered candidate was only an intermediate; candidate.png in out_dir is its copy.
+        if os.path.exists(temp_candidate):
+            os.remove(temp_candidate)
+        candidate = os.path.join(out_dir, "candidate.png")
     with open(os.path.join(out_dir, "metrics.json"), "w") as f:
         _json.dump(dict(metrics, reference=reference, candidate=candidate), f, indent=2)
     return dict(metrics, dir=out_dir, path=sheet_path)
