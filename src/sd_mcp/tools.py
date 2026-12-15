@@ -3,6 +3,9 @@
 PKG = {"type": ["integer", "string"], "description": "Package index or file path. Optional when one package is open."}
 GRAPH = {"type": "string", "description": "Graph identifier. Optional when the package has one graph."}
 
+# Bridge ops with no MCP tool on purpose: an agent has no use for them.
+CLI_ONLY_OPS = frozenset({"rotate_token"})
+
 # Added to every tool that talks to a Designer.
 COMMON = {
     "session": {"type": "string", "description": "Session id from sd_sessions. Only needed when several Designers are running."},

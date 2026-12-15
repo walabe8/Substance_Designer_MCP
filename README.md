@@ -99,6 +99,34 @@ Slow work, such as a large export or a cook, can run as a background job with
   ends. `sd_ping` and `sd_jobs` still work.
 - Finished jobs are kept for a while (the last 50).
 
+## Security
+
+The bridge runs inside Designer with your rights, and `sd_python` runs any
+Python you send it. Treat a connected assistant like a person with your
+keyboard, and narrow what it may do:
+
+```sh
+sd-mcp security show
+sd-mcp security set --no-python            # turn sd_python off
+sd-mcp security set --read-only            # allow only ops that read
+sd-mcp security set --allowed-ops inspect,capture,compare
+sd-mcp security set --allow-python --writable --allowed-ops all   # back to default
+```
+
+- Rules live in `~/.sd_bridge/config.json` and are checked inside Designer
+  on every request, so they apply at once and hold whichever client asks. The
+  environment variables `SD_MCP_ALLOW_PYTHON`, `SD_MCP_READ_ONLY` and
+  `SD_MCP_ALLOWED_OPS` override the file.
+- Refused calls fail with `DENIED` and say how to change the rule. Tools that
+  would be refused are hidden from the tool list.
+- A config file that cannot be read fails closed: python off, read only.
+- Writes, code and refused calls are logged to `audit.log` next to the config
+  (code is cut to 200 characters). Plain reads are not.
+- The bridge listens on 127.0.0.1 only and needs the per-session token in
+  `sessions/`. `sd-mcp bridge rotate-token` gives a running bridge a new one.
+  Anything running as you can read that file, so this stops other users and
+  other machines, not other programs of yours.
+
 ## Tests
 
 No Designer needed. From this folder:

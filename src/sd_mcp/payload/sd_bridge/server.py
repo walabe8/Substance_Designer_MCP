@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 
-from . import handlers
+from . import handlers, policy
 
 HOST = "127.0.0.1"
 MAX_LINE = 4 * 1024 * 1024
@@ -66,7 +66,14 @@ def _jobs_signature(action, job=None, target=None, args=None, for_s=0):
     This function only documents the signature; the server handles the op."""
 
 
-SERVER_OPS = {"jobs": _jobs_signature}
+def _rotate_token_signature():
+    """Give the bridge a new token. Only the registry file holds it, so a
+    client that reads that file on each call keeps working.
+
+    This function only documents the signature; the server handles the op."""
+
+
+SERVER_OPS = {"jobs": _jobs_signature, "rotate_token": _rotate_token_signature}
 
 
 def state_dir():
@@ -121,6 +128,8 @@ class BridgeServer:
     # lifecycle
     def start(self):
         os.makedirs(sessions_dir(), exist_ok=True)
+        if os.name == "posix":  # the token is in these files
+            os.chmod(sessions_dir(), 0o700)
         self.token = secrets.token_hex(16)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         # No SO_REUSEADDR: on Windows it would let a second Designer share
@@ -174,7 +183,8 @@ class BridgeServer:
         }
         path = os.path.join(sessions_dir(), self.id + ".json")
         tmp = path + ".tmp"
-        with open(tmp, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(info, f)
         os.replace(tmp, path)
         self._registry_file = path
@@ -241,8 +251,19 @@ class BridgeServer:
         except (TypeError, ValueError):
             return self._err(rid, "BAD_ARGS", "wait_s and timeout_s must be numbers")
 
+        if op == "rotate_token":
+            policy.audit(self.id, op, "run")
+            self.token = secrets.token_hex(16)
+            self._write_registry()
+            return {"id": rid, "ok": True, "result": {"rotated": True}, "main_thread": False}
+
+        reason = policy.check(op, args)
+        if reason:
+            policy.audit(self.id, op, "denied", args, reason)
+            return self._err(rid, "DENIED", reason)
         if op == "jobs":
             return self._handle_jobs(rid, args, wait_s)
+        policy.audit(self.id, op, "run", args)
 
         if op in LIGHT_OPS:
             return self._respond(rid, self._execute(fn, args, timeout_s))
@@ -366,6 +387,7 @@ class BridgeServer:
             return self._err(rid, "BAD_ARGS", str(exc))
         if not self._slot.acquire(timeout=max(0.0, wait_s)):
             return self._err(rid, "BUSY", self._busy_message(), retry_after_s=BUSY_RETRY_S)
+        policy.audit(self.id, target, "run (job)", job_args)
         steps = getattr(fn, "steps", None)
         gen = steps(**job_args) if steps else self._single_step(fn, job_args)
         with self._jobs_lock:

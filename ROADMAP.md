@@ -16,7 +16,7 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 67 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 94 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
   acceptance script that drives a live Designer, and tests for the capture,
@@ -38,8 +38,16 @@ Ordered roughly by value.
   and `retry_after_s` without having run. Errors carry a code: `BAD_TOKEN`,
   `BAD_JSON`, `UNKNOWN_OP`, `BAD_ARGS`, `INVALID`, `EXISTS`, `NOT_FOUND`,
   `TIMEOUT`, `TOO_LARGE`, `INTERNAL`. Still to do: per-op time limits.
-- **Security.** Token rotation, a per-op allow list, and a setting to turn off
-  `sd_python`. Today `sd_python` runs arbitrary code with the user's rights.
+- **Security.** Done: `policy` decides what may run, on every request, inside
+  Designer. `allow_python` turns `sd_python` off, `read_only` allows only ops
+  that read, `allowed_ops` is an allow list, and a job is checked against the op
+  it would start. Settings come from `config.json` or `SD_MCP_*` variables and
+  apply without a restart; a broken config fails closed. Tools the policy would
+  refuse are hidden from the tool list. Token rotation (`sd-mcp bridge
+  rotate-token`), private session files on POSIX, and an audit log of writes,
+  code and denials. Still to do: a per-op approval prompt in Designer, limits
+  on where exports may write, and an owner-only ACL for the session files on
+  Windows.
 - **Liveness.** Partly done: a crashed Designer's session file is detected
   (its port is closed) and removed, and the client says no Designer is
   running. Still to do: tell the agent mid-call when Designer closes.

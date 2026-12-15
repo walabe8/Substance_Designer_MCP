@@ -14,6 +14,18 @@ BY_NAME = {t["name"]: t for t in TOOLS}
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 
+def _allowed(tool):
+    """Hide tools the bridge's policy would refuse. If the policy cannot be
+    read here, show everything: the bridge still enforces it."""
+    if tool["op"] is None:
+        return True
+    try:
+        from .payload.sd_bridge import policy
+        return policy.visible(tool["op"])
+    except Exception:
+        return True
+
+
 def _public(tool):
     """What tools/list shows: the tool plus the options every tool takes."""
     schema = json.loads(json.dumps(tool["inputSchema"]))
@@ -46,7 +58,7 @@ def handle(msg):
             "serverInfo": {"name": "substance-designer", "version": __version__},
         })
     elif method == "tools/list":
-        _result(rid, {"tools": [_public(t) for t in TOOLS]})
+        _result(rid, {"tools": [_public(t) for t in TOOLS if _allowed(t)]})
     elif method == "tools/call":
         params = msg.get("params") or {}
         tool = BY_NAME.get(params.get("name"))

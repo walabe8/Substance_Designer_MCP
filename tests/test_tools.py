@@ -32,8 +32,9 @@ class ToolDefinitions(unittest.TestCase):
                 self.assertIn(t["op"], all_ops(), "%s -> %s" % (t["name"], t["op"]))
 
     def test_every_bridge_op_has_a_tool(self):
+        from sd_mcp.tools import CLI_ONLY_OPS
         ops = {t["op"] for t in TOOLS if t["op"] is not None}
-        self.assertEqual(ops, set(all_ops()), "an op has no tool, or the reverse")
+        self.assertEqual(ops | CLI_ONLY_OPS, set(all_ops()), "an op has no tool, or the reverse")
 
     def test_schema_properties_match_op_parameters(self):
         import inspect
