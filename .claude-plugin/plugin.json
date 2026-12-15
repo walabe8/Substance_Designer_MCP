@@ -1,8 +1,8 @@
 {
   "name": "substance-designer",
   "displayName": "Substance 3D Designer",
-  "description": "Drive Adobe Substance 3D Designer over MCP, with the substance-designer-artist and image-to-substance skills.",
-  "keywords": ["substance", "designer", "mcp", "materials", "pbr"],
+  "description": "MCP server for Adobe Substance 3D Designer: build procedural PBR materials, edit graphs, capture previews, export textures and .sbsar, with material-artist skills.",
+  "keywords": ["substance", "substance-designer", "mcp", "model-context-protocol", "claude", "materials", "pbr", "texturing", "sbsar"],
   "mcpServers": {
     "substance-designer": {
       "command": "uvx",

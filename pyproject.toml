@@ -1,7 +1,7 @@
 [project]
 name = "substance-designer-mcp"
 version = "0.1.0"
-description = "Drive Adobe Substance 3D Designer over MCP, with material-artist skills."
+description = "MCP server for Adobe Substance 3D Designer: let Claude and other AI assistants build procedural PBR materials, edit graphs, capture previews and export textures."
 requires-python = ">=3.9"
 dependencies = []
 

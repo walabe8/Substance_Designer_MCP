@@ -1,9 +1,37 @@
-# substance-designer-mcp
+# Substance Designer MCP
 
-Drive Adobe Substance 3D Designer from an MCP client, with the
-`substance-designer-artist` and `image-to-substance` skills. It has
-a stdio MCP server, a bridge plugin that starts inside
-Designer, and a Claude Code plugin manifest.
+**An MCP (Model Context Protocol) server for Adobe Substance 3D Designer.**
+Let Claude and other AI assistants build procedural PBR materials in Substance
+Designer: inspect and edit node graphs, set parameters, capture node and
+tiling previews, export texture sets and `.sbsar` files, and compare a result
+against a reference image.
+
+It has three parts: a stdio MCP server, a bridge plugin that starts inside
+Designer and talks to its Python API, and a Claude Code plugin with two
+material-artist skills (`substance-designer-artist` and `image-to-substance`).
+
+Keywords: Substance 3D Designer, Substance Designer MCP, Model Context
+Protocol, Claude, AI texturing, procedural materials, PBR textures, texture
+export, sbsar, Designer Python plugin.
+
+> Not affiliated with or endorsed by Adobe. Substance 3D Designer is an Adobe
+> product and you need your own licence for it.
+
+## What it can do
+
+- **Read:** list open packages and graphs, with nodes, connections, output
+  usages and graph parameters.
+- **Build:** create packages, graphs and nodes; connect, move and delete nodes;
+  set node and graph parameters; save packages.
+- **Look:** render a node's output, a tiled 3 by 3 view to check seams, or a
+  labelled contact sheet of every output.
+- **Export:** write every output as images (png, tif, exr, tga, hdr, jpg) at a
+  chosen resolution and bit depth with a `meta.json`, or cook a saved package
+  to `.sbsar`.
+- **Compare:** put a candidate beside a reference image with a difference map,
+  numbers and the largest differences in plain words.
+- **Run Python** inside Designer for anything else.
+- **Work with several Designers** at once, and fail clearly when one is busy.
 
 ```
 MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
