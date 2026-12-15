@@ -8,10 +8,18 @@ import json
 import sys
 
 from . import __version__, client
-from .tools import TOOLS
+from .tools import COMMON, TOOLS
 
 BY_NAME = {t["name"]: t for t in TOOLS}
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def _public(tool):
+    """What tools/list shows: the tool plus the options every tool takes."""
+    schema = json.loads(json.dumps(tool["inputSchema"]))
+    if tool["op"] is not None:
+        schema["properties"].update(COMMON)
+    return {"name": tool["name"], "description": tool["description"], "inputSchema": schema}
 
 
 def _send(msg):
@@ -38,9 +46,7 @@ def handle(msg):
             "serverInfo": {"name": "substance-designer", "version": __version__},
         })
     elif method == "tools/list":
-        _result(rid, {"tools": [
-            {k: t[k] for k in ("name", "description", "inputSchema")} for t in TOOLS
-        ]})
+        _result(rid, {"tools": [_public(t) for t in TOOLS]})
     elif method == "tools/call":
         params = msg.get("params") or {}
         tool = BY_NAME.get(params.get("name"))
@@ -48,7 +54,13 @@ def handle(msg):
             _error(rid, -32602, "unknown tool: %s" % params.get("name"))
             return
         try:
-            out = client.call(tool["op"], params.get("arguments") or {})
+            args = dict(params.get("arguments") or {})
+            session = args.pop("session", None)
+            wait_s = args.pop("wait_s", None)
+            if tool["op"] is None:
+                out = client.describe_sessions()
+            else:
+                out = client.call(tool["op"], args, session=session, wait_s=wait_s)
             content = [{"type": "text", "text": json.dumps(out, indent=1)}]
             path = out.get("path") if isinstance(out, dict) else None
             if path and path.lower().endswith(".png"):
@@ -58,6 +70,13 @@ def handle(msg):
                 except OSError:
                     pass
             _result(rid, {"content": content})
+        except client.BridgeError as e:
+            text = str(e)
+            if e.retry_after_s:
+                text += " (retry after %s s, or pass a larger wait_s to queue)" % e.retry_after_s
+            if e.details.get("traceback"):
+                text += "\n" + e.details["traceback"]
+            _result(rid, {"isError": True, "content": [{"type": "text", "text": text}]})
         except Exception as e:  # tool errors are results, not protocol errors
             _result(rid, {"isError": True, "content": [{"type": "text", "text": str(e)}]})
     elif method == "ping":

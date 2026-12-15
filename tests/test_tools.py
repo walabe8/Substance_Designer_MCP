@@ -24,17 +24,20 @@ class ToolDefinitions(unittest.TestCase):
     def test_every_tool_maps_to_a_bridge_op(self):
         from sd_bridge import handlers
         for t in TOOLS:
-            self.assertIn(t["op"], handlers.OPS, "%s -> %s" % (t["name"], t["op"]))
+            if t["op"] is not None:  # sd_sessions is answered by the server itself
+                self.assertIn(t["op"], handlers.OPS, "%s -> %s" % (t["name"], t["op"]))
 
     def test_every_bridge_op_has_a_tool(self):
         from sd_bridge import handlers
-        ops = {t["op"] for t in TOOLS}
+        ops = {t["op"] for t in TOOLS if t["op"] is not None}
         self.assertEqual(ops, set(handlers.OPS), "an op has no tool, or the reverse")
 
     def test_schema_properties_match_op_parameters(self):
         import inspect
         from sd_bridge import handlers
         for t in TOOLS:
+            if t["op"] is None:
+                continue
             sig = inspect.signature(handlers.OPS[t["op"]])
             params = set(sig.parameters)
             for prop in t["inputSchema"]["properties"]:
@@ -45,8 +48,9 @@ class ToolDefinitions(unittest.TestCase):
 
     def test_tool_list_stays_small(self):
         # Every client pays for this on every session.
-        size = len(json.dumps([{k: t[k] for k in ("name", "description", "inputSchema")} for t in TOOLS]))
-        self.assertLess(size, 14000, "tools/list is %d bytes" % size)
+        from sd_mcp.mcp_server import _public
+        size = len(json.dumps([_public(t) for t in TOOLS]))
+        self.assertLess(size, 16000, "tools/list is %d bytes" % size)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,35 @@ class Protocol(unittest.TestCase):
         for t in r["result"]["tools"]:
             self.assertNotIn("op", t)  # internal mapping must not leak
 
+    def test_every_bridge_tool_takes_session_and_wait(self):
+        (r,) = run([{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}])
+        for t in r["result"]["tools"]:
+            props = t["inputSchema"]["properties"]
+            if t["name"] == "sd_sessions":
+                self.assertNotIn("session", props)
+            else:
+                self.assertIn("session", props, t["name"])
+                self.assertIn("wait_s", props, t["name"])
+
+    def test_session_and_wait_are_not_sent_to_the_op(self):
+        with mock.patch.object(client, "call", return_value={}) as m:
+            run([{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sd_inspect", "arguments": {"include_nodes": True, "session": "42", "wait_s": 3}}}])
+        m.assert_called_once_with("inspect", {"include_nodes": True}, session="42", wait_s=3)
+
+    def test_busy_error_carries_retry_hint(self):
+        err = client.BridgeError("BUSY", "Designer is busy", retry_after_s=2)
+        with mock.patch.object(client, "call", side_effect=err):
+            (r,) = run([{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sd_ping", "arguments": {}}}])
+        text = r["result"]["content"][0]["text"]
+        self.assertTrue(r["result"]["isError"])
+        self.assertIn("BUSY", text)
+        self.assertIn("retry after 2", text)
+
+    def test_sd_sessions_lists_without_a_session(self):
+        with mock.patch.object(client, "describe_sessions", return_value=[{"id": "7"}]):
+            (r,) = run([{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sd_sessions", "arguments": {}}}])
+        self.assertEqual(json.loads(r["result"]["content"][0]["text"]), [{"id": "7"}])
+
     def test_notification_gets_no_reply(self):
         self.assertEqual(run([{"jsonrpc": "2.0", "method": "notifications/initialized"}]), [])
 

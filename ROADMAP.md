@@ -15,23 +15,28 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Done: 33 tests for the MCP protocol, tool schemas (every tool
+- **Tests.** Done: 48 tests for the MCP protocol, tool schemas (every tool
   matches a bridge op and its signature), the bridge's token and error
   handling, and the installer. They need no Designer. Still to do: an
   acceptance script that drives a live Designer, and tests for the capture,
   export and compare maths.
 - **CI.** Done: GitHub Actions runs the tests on Linux, Windows and macOS with
   Python 3.9 and 3.13. Still to do: lint.
-- **Several Designers.** A registry of running sessions instead of one fixed
-  port file; choose by id.
+- **Several Designers.** Done: each bridge picks a free port and registers a
+  file in `sessions/`; `sd_sessions` lists them and every tool takes `session`.
+  With one Designer running nothing needs choosing.
 - **Jobs.** Long exports and cooks as background jobs with progress, cancel and
   result lookup, so a slow call never blocks the main thread.
-- **Busy and errors.** Structured error codes, a "session busy" reply with a
-  retry hint, and request size and time limits.
+- **Busy and errors.** Done: one request runs at a time; a request that
+  arrives meanwhile queues for `wait_s` (default 10), then fails with `BUSY`
+  and `retry_after_s` without having run. Errors carry a code: `BAD_TOKEN`,
+  `BAD_JSON`, `UNKNOWN_OP`, `BAD_ARGS`, `INVALID`, `EXISTS`, `NOT_FOUND`,
+  `TIMEOUT`, `TOO_LARGE`, `INTERNAL`. Still to do: per-op time limits.
 - **Security.** Token rotation, a per-op allow list, and a setting to turn off
   `sd_python`. Today `sd_python` runs arbitrary code with the user's rights.
-- **Liveness.** Detect a closed or crashed Designer and say so, instead of a
-  socket error.
+- **Liveness.** Partly done: a crashed Designer's session file is detected
+  (its port is closed) and removed, and the client says no Designer is
+  running. Still to do: tell the agent mid-call when Designer closes.
 - **Managed output paths.** One output table, lint for writes outside it, and
   capture cleanup.
 - **Receipts.** A log of what the agent changed, to review or undo.

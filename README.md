@@ -7,6 +7,7 @@ Designer, and a Claude Code plugin manifest.
 
 ```
 MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
+                                  (one bridge per running Designer)
 ```
 
 ## Install
@@ -40,6 +41,19 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
 - `uvx` caches local builds; when editing the source, run
   `PYTHONPATH=src python -m sd_mcp ...` instead.
 - `sd_capture` and `sd_export_textures` / `sd_export_sbsar` exist. `sd_compare` does too.
+
+## Several Designers, busy and errors
+
+- Each running Designer registers a session in `~/.sd_bridge/sessions/`
+  (override the folder with `SD_MCP_STATE_DIR`). `sd_sessions` lists them. With
+  one running, tools use it; with several, pass `session`.
+- One request runs at a time. Another that arrives waits up to `wait_s`
+  seconds (default 10), then fails with `BUSY` and a `retry_after_s` hint. It
+  has not run, so retrying is safe.
+- Errors have a code (`BAD_ARGS`, `INVALID`, `NOT_FOUND`, `EXISTS`, `BUSY`,
+  `TIMEOUT`, `INTERNAL` and others) and a message.
+- After upgrading, restart Designer and run `sd-mcp bridge install`. A newer
+  `sd-mcp` cannot see an older bridge, which used a different port file.
 
 ## Tests
 

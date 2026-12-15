@@ -3,6 +3,13 @@
 PKG = {"type": ["integer", "string"], "description": "Package index or file path. Optional when one package is open."}
 GRAPH = {"type": "string", "description": "Graph identifier. Optional when the package has one graph."}
 
+# Added to every tool that talks to a Designer.
+COMMON = {
+    "session": {"type": "string", "description": "Session id from sd_sessions. Only needed when several Designers are running."},
+    "wait_s": {"type": "number", "description": "How long to queue behind another request before failing with BUSY. Default 10."},
+}
+
+
 def _t(name, op, description, props=None, required=None):
     return {
         "name": name,
@@ -12,6 +19,8 @@ def _t(name, op, description, props=None, required=None):
     }
 
 TOOLS = [
+    _t("sd_sessions", None,
+       "List the running Designers and what each reports: session id, version, how many packages are open. Use the id as `session` on any other tool when more than one Designer is running."),
     _t("sd_ping", "ping", "Which Designer is connected: version, Python version. Fails clearly if Designer is not running."),
     _t("sd_inspect", "inspect",
        "List open packages and graphs with parameters. With include_nodes, also nodes, connections and output usages.",

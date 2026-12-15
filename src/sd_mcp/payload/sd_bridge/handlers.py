@@ -8,6 +8,7 @@ against the installed Designer's API docs and tighten as you go.
 import contextlib
 import io
 import json
+import os
 import platform
 import sys
 
@@ -40,6 +41,8 @@ def ping():
         "designer_version": _call(app, "getVersion") if app else None,
         "python": sys.version.split()[0],
         "platform": platform.platform(),
+        "session": str(os.getpid()),
+        "packages": len(_user_packages()) if app else 0,
     }
 
 

@@ -56,10 +56,11 @@ def bridge_install(args):
 def bridge_status(args):
     for d in ([Path(args.plugins_dir)] if args.plugins_dir else candidate_dirs()):
         print(("installed " if (d / PLUGIN / "__init__.py").is_file() else "absent    "), d / PLUGIN)
-    try:
-        print("bridge:", client.call("ping"))
-    except Exception as e:
-        print("bridge: not reachable -", e)
+    sessions = client.describe_sessions()
+    if not sessions:
+        print("bridge: no running Designer found")
+    for s in sessions:
+        print("bridge: session %s, Designer %s, %s package(s) open" % (s["id"], s.get("designer_version"), s.get("packages")))
 
 
 def main(argv=None):
