@@ -15,9 +15,13 @@ Ordered roughly by value.
 
 ## Robustness (next)
 
-- **Tests.** Unit tests for the server protocol and tool schemas that need no
-  Designer, plus an acceptance script that drives a live Designer.
-- **CI.** Lint, protocol tests and a tool-list size check on every push.
+- **Tests.** Done: 33 tests for the MCP protocol, tool schemas (every tool
+  matches a bridge op and its signature), the bridge's token and error
+  handling, and the installer. They need no Designer. Still to do: an
+  acceptance script that drives a live Designer, and tests for the capture,
+  export and compare maths.
+- **CI.** Done: GitHub Actions runs the tests on Linux, Windows and macOS with
+  Python 3.9 and 3.13. Still to do: lint.
 - **Several Designers.** A registry of running sessions instead of one fixed
   port file; choose by id.
 - **Jobs.** Long exports and cooks as background jobs with progress, cancel and

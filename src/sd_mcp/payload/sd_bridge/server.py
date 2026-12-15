@@ -21,9 +21,20 @@ from . import handlers
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-STATE_DIR = os.path.join(os.path.expanduser("~"), ".sd_bridge")
-TOKEN_FILE = os.path.join(STATE_DIR, "token")
-PORT_FILE = os.path.join(STATE_DIR, "port")
+def state_dir():
+    """Where the bridge keeps its token, port and captures.
+
+    SD_MCP_STATE_DIR overrides the default so tests never touch a live
+    Designer's files."""
+    return os.environ.get("SD_MCP_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".sd_bridge")
+
+
+def token_file():
+    return os.path.join(state_dir(), "token")
+
+
+def port_file():
+    return os.path.join(state_dir(), "port")
 MAX_LINE = 4 * 1024 * 1024
 
 try:
@@ -47,15 +58,15 @@ class BridgeServer:
 
     # lifecycle
     def start(self):
-        os.makedirs(STATE_DIR, exist_ok=True)
+        os.makedirs(state_dir(), exist_ok=True)
         self.token = secrets.token_hex(16)
-        with open(TOKEN_FILE, "w") as f:
+        with open(token_file(), "w") as f:
             f.write(self.token)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind((HOST, self.port))
         self.port = self._sock.getsockname()[1]
-        with open(PORT_FILE, "w") as f:
+        with open(port_file(), "w") as f:
             f.write(str(self.port))
         self._sock.listen(5)
         self._sock.settimeout(0.5)
@@ -76,7 +87,7 @@ class BridgeServer:
                 self._sock.close()
             except OSError:
                 pass
-        for path in (TOKEN_FILE, PORT_FILE):
+        for path in (token_file(), port_file()):
             try:
                 os.remove(path)
             except OSError:

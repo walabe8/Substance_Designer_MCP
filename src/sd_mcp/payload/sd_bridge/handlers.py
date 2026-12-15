@@ -355,7 +355,8 @@ def save_package(path, package=None):
 
 def _capture_dir():
     import os
-    d = os.path.join(os.path.expanduser("~"), ".sd_bridge", "captures")
+    from .server import state_dir
+    d = os.path.join(state_dir(), "captures")
     os.makedirs(d, exist_ok=True)
     return d
 

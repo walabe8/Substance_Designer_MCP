@@ -4,7 +4,9 @@ import json
 import os
 import socket
 
-STATE_DIR = os.path.join(os.path.expanduser("~"), ".sd_bridge")
+def state_dir():
+    """Same folder the bridge writes to; SD_MCP_STATE_DIR overrides it."""
+    return os.environ.get("SD_MCP_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".sd_bridge")
 
 
 class BridgeUnavailable(Exception):
@@ -13,9 +15,9 @@ class BridgeUnavailable(Exception):
 
 def call(op, args=None, host="127.0.0.1", timeout=130):
     try:
-        with open(os.path.join(STATE_DIR, "token")) as f:
+        with open(os.path.join(state_dir(), "token")) as f:
             token = f.read().strip()
-        with open(os.path.join(STATE_DIR, "port")) as f:
+        with open(os.path.join(state_dir(), "port")) as f:
             port = int(f.read().strip())
     except OSError:
         raise BridgeUnavailable(

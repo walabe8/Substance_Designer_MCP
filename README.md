@@ -40,3 +40,14 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
 - `uvx` caches local builds; when editing the source, run
   `PYTHONPATH=src python -m sd_mcp ...` instead.
 - `sd_capture` and `sd_export_textures` / `sd_export_sbsar` exist. `sd_compare` does too.
+
+## Tests
+
+No Designer needed. From this folder:
+
+```sh
+python -m unittest discover -s tests -t .
+```
+
+Tests use a throwaway `SD_MCP_STATE_DIR`, so they never touch the token of a
+running Designer.
