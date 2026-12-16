@@ -296,6 +296,14 @@ def _find_node(g, node):
     return n
 
 
+def _vector_values(suffix, value):
+    """Components for a vector or colour type, as the right Python type.
+    Only Int vectors (Int2, Int3...) are whole numbers; Float vectors and
+    colours (ColorRGBA, ColorRGB) are floats, so 0.898 stays 0.898."""
+    conv = int if suffix.startswith("Int") else float
+    return [conv(x) for x in value]
+
+
 def _make_value(prop, value):
     """Build an SDValue of the right type for prop from plain JSON data."""
     type_name = type(prop.getType()).__name__          # e.g. SDTypeFloat2
@@ -313,8 +321,7 @@ def _make_value(prop, value):
     base = getattr(sd.api.sdbasetypes, suffix.lower(), None) or getattr(sd.api.sdbasetypes, suffix, None)
     if base is None:
         raise ValueError("unsupported property type %s" % type_name)
-    conv = float if suffix.startswith("Float") else int
-    return cls.sNew(base(*[conv(x) for x in value]))
+    return cls.sNew(base(*_vector_values(suffix, value)))
 
 
 def new_package(identifier=None):
@@ -412,6 +419,69 @@ def set_param(id, value, node=None, category="input", package=None, graph=None):
     return {"id": id, "value": _plain(target.getPropertyValue(prop))}
 
 
+def _normalize_stops(stops):
+    """Check gradient stops. Each stop is [position, colour] or
+    [position, colour, midpoint]; colour is one number (grey) or 3 or 4
+    numbers (r, g, b[, a]) from 0 to 1. Returns [(position, (r, g, b, a), midpoint)]
+    sorted by position."""
+    if not isinstance(stops, (list, tuple)) or len(stops) < 2:
+        raise ValueError("stops must be a list of at least two [position, colour] pairs")
+    out = []
+    for k, stop in enumerate(stops):
+        if not isinstance(stop, (list, tuple)) or len(stop) not in (2, 3):
+            raise ValueError("stop %d must be [position, colour] or [position, colour, midpoint]" % k)
+        try:
+            pos = float(stop[0])
+            mid = float(stop[2]) if len(stop) == 3 else 0.5
+            col = stop[1]
+            col = [float(c) for c in col] if isinstance(col, (list, tuple)) else [float(col)]
+        except (TypeError, ValueError):
+            raise ValueError("stop %d has a non-numeric value" % k)
+        if not 0.0 <= pos <= 1.0:
+            raise ValueError("stop %d: position %s is outside 0 to 1" % (k, pos))
+        if not 0.0 <= mid <= 1.0:
+            raise ValueError("stop %d: midpoint %s is outside 0 to 1" % (k, mid))
+        if len(col) == 1:
+            col = [col[0]] * 3 + [1.0]
+        elif len(col) == 3:
+            col = col + [1.0]
+        elif len(col) != 4:
+            raise ValueError("stop %d: colour must be 1, 3 or 4 numbers" % k)
+        out.append((pos, tuple(col), mid))
+    return sorted(out, key=lambda s: s[0])
+
+
+def set_gradient(node, stops, id="gradientrgba", package=None, graph=None):
+    """Set the colour stops of a Gradient map node (or any gradient property).
+
+    stops is a list of [position, colour] pairs, position 0 to 1 and colour a
+    grey number or [r, g, b] or [r, g, b, a] from 0 to 1, for example
+    [[0, [0.1, 0.1, 0.1]], [1, [0.8, 0.75, 0.7]]]. An optional third value is
+    the midpoint. Replaces the existing stops."""
+    parsed = _normalize_stops(stops)
+    _, g = _find_graph(package, graph)
+    n = _find_node(g, node)
+    cat = sd.api.sdproperty.SDPropertyCategory
+    prop = n.getPropertyFromId(id, cat.Input)
+    if prop is None:
+        raise ValueError("no input property %r on node %s" % (id, node))
+    item_type = prop.getType().getItemType()
+    from sd.api.sdbasetypes import ColorRGBA
+    from sd.api.sdvaluearray import SDValueArray
+    from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+    from sd.api.sdvaluefloat import SDValueFloat
+    from sd.api.sdvaluestruct import SDValueStruct
+    arr = SDValueArray.sNew(item_type, 0)
+    for pos, col, mid in parsed:
+        st = SDValueStruct.sNew(item_type)
+        st.setPropertyValueFromId("value", SDValueColorRGBA.sNew(ColorRGBA(*col)))
+        st.setPropertyValueFromId("position", SDValueFloat.sNew(pos))
+        st.setPropertyValueFromId("midpoint", SDValueFloat.sNew(mid))
+        arr.pushBack(st)
+    n.setPropertyValue(prop, arr)
+    return {"node": str(node), "stops": n.getPropertyValue(prop).getSize()}
+
+
 def save_package(path, package=None):
     """Save a package to path (.sbs). Never overwrites: fails if path exists."""
     import os
@@ -459,8 +529,12 @@ def _first_output(node):
     return outs[0]
 
 
-def _save_texture(g, node, output_id, path):
-    """Save one node's output as a PNG at path. Returns [width, height]."""
+def _save_texture(g, node, output_id, path, compute=True):
+    """Save one node's output as a PNG at path. Returns [width, height].
+
+    compute=False skips the graph compute, for a node that is already an
+    output node of a graph that was just computed (used by the sheet capture,
+    which computes once for all outputs instead of once per output)."""
     out_def = _call(_call(node, "getDefinition"), "getId")
     temp = None
     try:
@@ -471,7 +545,8 @@ def _save_texture(g, node, output_id, path):
             out_id = output_id or _first_output(node).getId()
             node.newPropertyConnectionFromId(out_id, temp, "inputNodeOutput")
             holder = temp
-        g.compute()
+        if compute or temp is not None:
+            g.compute()
         value = holder.getPropertyValue(_first_output(holder))
         tex = value.get() if value is not None else None
         if tex is None:
@@ -547,11 +622,15 @@ def capture(mode="single", node=None, output=None, size=512, tile=3, package=Non
         painter.setPen(QtGui.QColor(230, 230, 230))
         labels = []
         import os
+        g.compute()  # once for every output; each _save_texture below only reads
         for k, n in enumerate(outs):
             raw = _new_capture_path("raw")
             try:
-                _save_texture(g, n, None, raw)
-                small = QtGui.QImage(raw).scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+                _save_texture(g, n, None, raw, compute=False)
+                # drop alpha first: a texture whose alpha is not 1 would otherwise show as the dark
+                # background (a roughness map looked black for that reason)
+                opaque = QtGui.QImage(raw).convertToFormat(QtGui.QImage.Format_RGB32)
+                small = opaque.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
                 x, y = (k % cols) * cell, (k // cols) * (cell + label_h)
                 painter.drawImage(x, y, small)
             except Exception as e:  # keep going so one bad output does not hide the rest
@@ -1245,7 +1324,8 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
 # Designer's SDHistoryUtils.UndoGroup turns everything inside it into one entry
 # in Edit > Undo, so one tool call is one undo step with a readable name.
 
-UNDOABLE = ("new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param")
+UNDOABLE = ("new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param",
+             "set_gradient")
 
 
 def _undo_group(label):
@@ -1279,6 +1359,7 @@ OPS = {
     "delete_node": delete_node,
     "connect": connect,
     "set_param": set_param,
+    "set_gradient": set_gradient,
     "save_package": save_package,
     "capture": capture,
     "export_textures": export_textures,
