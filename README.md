@@ -76,7 +76,7 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
   `PYTHONPATH=src python -m sd_mcp ...` instead.
 - `sd_capture` and `sd_export_textures` / `sd_export_sbsar` exist. `sd_compare` does too.
 - `sd_inspect` with `params` reads each node's own parameter values back; `sd_set_gradient` sets gradient stops and `sd_set_output` names an output and tags its usage (baseColor, normal, roughness and so on).
-- `examples/concrete_slabs_study_v4.sbs` (3x3 slabs on tile-generator nodes, working roughness map; v3, v2 and the first pass are kept) is a concrete slab material built entirely through these tools; `examples/stylised_stone_slab_v2.sbs` is a stylised stone slab on a tile-generator base (`_wip` is its first pass); `examples/metal_panel_v2.sbs` is a hard-surface metal panel with five outputs and edge-only wear (`metal_panel.sbs` is the first pass). `scripts/sbs_summary.py` summarises any .sbs, and `docs/setups/` records what the shipped materials and published artist breakdowns do.
+- `examples/concrete_slabs_study_v5.sbs` (3x3 slabs and scattered pebbles on tile-generator nodes, 63 nodes, working roughness map; earlier versions are kept) is a concrete slab material built entirely through these tools; `examples/stylised_stone_slab_v2.sbs` is a stylised stone slab on a tile-generator base (`_wip` is its first pass); `examples/metal_panel_v2.sbs` is a hard-surface metal panel with five outputs and edge-only wear (`metal_panel.sbs` is the first pass). `scripts/sbs_summary.py` summarises any .sbs, and `docs/setups/` records what the shipped materials and published artist breakdowns do.
 
 ## Several Designers, busy and errors
 
