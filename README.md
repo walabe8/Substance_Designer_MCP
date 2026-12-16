@@ -24,7 +24,7 @@ export, sbsar, Designer Python plugin.
 - **Find nodes:** search the built-in nodes and the node library (noises,
   generators, filters) by words, and read a node's inputs, outputs, parameters,
   defaults and ranges before using it, so names are not guessed.
-- **Build:** create packages, graphs and nodes (including library nodes); connect, move and delete nodes;
+- **Build:** create packages, graphs and nodes (including library nodes and instances of other graphs in the same package); connect, move and delete nodes;
   set node and graph parameters; save packages.
 - **Look:** render a node's output, a tiled 3 by 3 view to check seams, or a
   labelled contact sheet of every output.

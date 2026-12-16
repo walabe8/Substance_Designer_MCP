@@ -66,7 +66,7 @@ Ordered roughly by value.
 - Node types: done for search and parameters. `sd_node_types` searches the 29
   built-in nodes and about 800 library graphs by label, tags, category and
   description; `sd_node_type` gives inputs, outputs, parameter types, defaults,
-  ranges and enum options; `sd_new_node` accepts library ids. Still to do:
+  ranges and enum options; `sd_new_node` accepts library ids and `graph::<id>` for instancing a graph of the same package. Still to do:
   function-graph nodes, MDL nodes, and Designer's built-in help text, which the
   API does not expose.
 - Function graphs, graph inputs, exposed parameters, frames, comments and
