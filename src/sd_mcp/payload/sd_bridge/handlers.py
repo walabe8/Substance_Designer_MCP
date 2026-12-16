@@ -510,6 +510,61 @@ def set_gradient(node, stops, id="gradientrgba", package=None, graph=None):
     return {"node": str(node), "stops": n.getPropertyValue(prop).getSize()}
 
 
+# usage name -> (components, colour space) as Designer's own materials declare them
+USAGE_DEFAULTS = {
+    "baseColor": ("RGBA", "sRGB"), "diffuse": ("RGBA", "sRGB"), "specular": ("RGBA", "sRGB"),
+    "emissive": ("RGBA", "sRGB"), "normal": ("RGBA", "linear"), "roughness": ("RGBA", "linear"),
+    "metallic": ("RGBA", "linear"), "height": ("RGBA", "linear"), "ambientOcclusion": ("RGBA", "linear"),
+    "opacity": ("RGBA", "linear"), "glossiness": ("RGBA", "linear"),
+}
+
+
+def _normalize_usages(usages):
+    """[(name, components, colour space)] from names or {name, components, colorSpace} dicts."""
+    if isinstance(usages, (str, dict)):
+        usages = [usages]
+    out = []
+    for u in usages or []:
+        if isinstance(u, str):
+            u = {"name": u}
+        if not isinstance(u, dict) or not u.get("name"):
+            raise ValueError("each usage needs a name, e.g. 'baseColor'; got %r" % (u,))
+        comp, space = USAGE_DEFAULTS.get(u["name"], ("RGBA", "linear"))
+        out.append((str(u["name"]), str(u.get("components", comp)), str(u.get("colorSpace", space))))
+    return out
+
+
+def set_output(node, identifier=None, label=None, usages=None, package=None, graph=None):
+    """Name an output node and tag what it holds, so exports and sbsars use the right channel.
+
+    identifier and label are optional. usages is a list of names such as
+    ["baseColor"] (or dicts with name, components, colorSpace); an empty list
+    clears them. Known names get the usual components and colour space."""
+    if identifier is None and label is None and usages is None:
+        raise ValueError("pass identifier, label or usages")
+    parsed = _normalize_usages(usages) if usages is not None else None
+    _, g = _find_graph(package, graph)
+    n = _find_node(g, node)
+    if _call(_call(n, "getDefinition"), "getId") != "sbs::compositing::output":
+        raise ValueError("node %s is not an output node" % node)
+    cat = sd.api.sdproperty.SDPropertyCategory
+    from sd.api.sdvaluestring import SDValueString
+    for key, val in (("identifier", identifier), ("label", label)):
+        if val is not None:
+            n.setPropertyValue(n.getPropertyFromId(key, cat.Annotation), SDValueString.sNew(str(val)))
+    if parsed is not None:
+        from sd.api.sdtypeusage import SDTypeUsage
+        from sd.api.sdusage import SDUsage
+        from sd.api.sdvaluearray import SDValueArray
+        from sd.api.sdvalueusage import SDValueUsage
+        arr = SDValueArray.sNew(SDTypeUsage.sNew(), 0)
+        for name, comp, space in parsed:
+            arr.pushBack(SDValueUsage.sNew(SDUsage.sNew(name, comp, space)))
+        n.setPropertyValue(n.getPropertyFromId("usages", cat.Annotation), arr)
+    return {"node": str(node), "identifier": identifier, "label": label,
+            "usages": [u[0] for u in parsed] if parsed is not None else None}
+
+
 def save_package(path, package=None):
     """Save a package to path (.sbs). Never overwrites: fails if path exists."""
     import os
@@ -1353,7 +1408,7 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
 # in Edit > Undo, so one tool call is one undo step with a readable name.
 
 UNDOABLE = ("new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param",
-             "set_gradient")
+             "set_gradient", "set_output")
 
 
 def _undo_group(label):
@@ -1388,6 +1443,7 @@ OPS = {
     "connect": connect,
     "set_param": set_param,
     "set_gradient": set_gradient,
+    "set_output": set_output,
     "save_package": save_package,
     "capture": capture,
     "export_textures": export_textures,

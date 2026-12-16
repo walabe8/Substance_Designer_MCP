@@ -54,6 +54,7 @@ Ordered roughly by value.
   running. Still to do: tell the agent mid-call when Designer closes.
 - **Managed output paths.** One output table, lint for writes outside it, and
   capture cleanup.
+- **Graph tidiness.** Frames, comments and pins are how every artist studied in `docs/setups/community_workflows.md` organises a graph; the Designer API supports them (`SDGraphObjectFrame`). On hold until the owner asks for them.
 - **Receipts.** A log of what the agent changed, to review or undo.
 - **Undo.** Done: each edit tool call (new package, graph or node, move,
   delete, connect, set parameter) is one named undo step, "MCP: <op>", through
