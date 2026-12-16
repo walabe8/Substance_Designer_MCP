@@ -384,10 +384,15 @@ def _check_definition(definition, known_ids):
 def new_node(definition, package=None, graph=None, x=0, y=0):
     """Add a node. definition is an atomic id such as 'sbs::compositing::blend'
     or a library id such as 'lib::noise_perlin_noise::perlin_noise'; find ids
-    with node_types."""
+    with node_types. 'graph::<identifier>' instances another graph of the same
+    package."""
     _, g = _find_graph(package, graph)
     if definition.startswith("lib::"):
         n = _new_library_node(g, definition)
+    elif definition.startswith("graph::"):
+        if definition[7:] == g.getIdentifier():
+            raise ValueError("a graph cannot instance itself")
+        n = g.newInstanceNode(_find_graph(package, definition[7:])[1])
     else:
         defs = g.getNodeDefinitions()
         _check_definition(definition, [defs.getItem(i).getId() for i in range(defs.getSize())])

@@ -13,7 +13,7 @@ The agent works from the first `open` item. Add new requests at the bottom.
 | 6 | Stan Brown-style concrete material | done: `examples/concrete_slabs_study.sbs`; open: sharper gaps and slab edges, small pebbles, tiling check |
 | 7 | Study Behance, ArtStation (troglodette, dete), shipped materials, Javier Perez lessons | done: `docs/setups/` |
 | 8 | Apply size-inheritance optimisations (16x16 uniforms, 16-pixel gradients) to the concrete study; time before and after | done: the 2 uniforms set to absolute 16x16 gave no gain (52 s before, 54 s after, output identical). The cost is in the noise and slope-blur nodes; a profile of which nodes dominate would be the next step |
-| 9 | Acceptance check that instancing one graph inside another works through the bridge | open |
+| 9 | Acceptance check that instancing one graph inside another works through the bridge | done: `new_node` now takes `graph::<id>` (same package); acceptance script covers it, 30/30 live |
 | 10 | Group `sd_jobs` and `sd_python` runs into one undo step; confirm entries in Edit > Undo | open |
 | 11 | Make a second material from the studied methods (stylised stone slab with painterly colour, as in the Lepidora notes) in a new Designer package, save to `examples/` | open |
 | 12 | Make a metal panel material following the Lesson 2 recipe (shape patterns, subtract blends, bevel, edge detect) | open |
@@ -23,3 +23,4 @@ The agent works from the first `open` item. Add new requests at the bottom.
 
 - 2026-12-15: queue created. `set_param relative_to` added and verified live (absolute 16x16).
 - 2026-12-15 (interactive): item 8 done, no speedup measured. Night agent scheduled (task `designer-mcp-night-agent`, runs at :10 past 22, 23, 0, 1, 2).
+- 2026-12-15 (night run 1): item 9 done. Instancing worked through the API (`newInstanceNode`) but `new_node` had no way to ask for it; added `graph::<id>`, self-instance refused, live capture of the instance verified, unit test added (179 tests). Installed plugin copy updated and hot-reloaded. Next: item 10.
