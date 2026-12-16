@@ -352,6 +352,9 @@ def _make_value(prop, value):
         if isinstance(value, str) and not value.lstrip("-").isdigit():
             raise ValueError("enum property %r takes a number, not %r; choices in order: %s"
                              % (prop.getId(), value, ", ".join(_enum_ids(prop))))
+        n_choices = len(_enum_ids(prop))
+        if n_choices and not 0 <= int(value) <= n_choices:
+            raise ValueError("enum property %r has %d choices; %s is out of range" % (prop.getId(), n_choices, value))
         return sd.api.sdvalueint.SDValueInt.sNew(int(value))
     if suffix in ("Float", "Int", "Bool", "String"):
         conv = {"Float": float, "Int": int, "Bool": bool, "String": str}[suffix]
