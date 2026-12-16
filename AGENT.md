@@ -29,3 +29,7 @@ How an unattended Claude session works on this repository. Read this, then
 - Do not enter credentials, download files, or contact anyone. Reading public pages for the queue's research items is fine, in the built-in browser.
 - Keep private information (names, emails, paths outside the repo) out of anything published or sent outside.
 - `~/.nscr-houdini-mcp` belongs to a different project; leave it alone.
+
+## Known hazard
+
+Setting Int enum parameters on library nodes with `set_param` (for example `Pattern` on a shape, `normal_format` on height-to-normal) can block Designer's main thread for minutes. Leave them at their defaults, or test one with a short timeout first.
