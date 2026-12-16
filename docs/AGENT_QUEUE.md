@@ -1,0 +1,24 @@
+# Agent queue
+
+Requests from the owner, in the order given, with what is left. Status: `done`, `open`, `blocked`.
+The agent works from the first `open` item. Add new requests at the bottom.
+
+| # | Request | Status |
+| --- | --- | --- |
+| 1 | Refine the repo, test against a live Designer | done (acceptance script, 178 tests) |
+| 2 | Remove every `nscr` copy from repo and history | done |
+| 3 | Paging for `sd_inspect` | done |
+| 4 | Study the Designer documentation | done (undo, graph objects, main thread) |
+| 5 | Frame tools | blocked: owner said stop and "I don't need an API in Designer"; ask before building |
+| 6 | Stan Brown-style concrete material | done: `examples/concrete_slabs_study.sbs`; open: sharper gaps and slab edges, small pebbles, tiling check |
+| 7 | Study Behance, ArtStation (troglodette, dete), shipped materials, Javier Perez lessons | done: `docs/setups/` |
+| 8 | Apply size-inheritance optimisations (16x16 uniforms, 16-pixel gradients) to the concrete study; time before and after | open |
+| 9 | Acceptance check that instancing one graph inside another works through the bridge | open |
+| 10 | Group `sd_jobs` and `sd_python` runs into one undo step; confirm entries in Edit > Undo | open |
+| 11 | Make a second material from the studied methods (stylised stone slab with painterly colour, as in the Lepidora notes) in a new Designer package, save to `examples/` | open |
+| 12 | Make a metal panel material following the Lesson 2 recipe (shape patterns, subtract blends, bevel, edge detect) | open |
+| 13 | Keep README, ROADMAP and docs/setups in step with what changed | open (every run) |
+
+## Log
+
+- 2026-12-15: queue created. `set_param relative_to` added and verified live (absolute 16x16).
