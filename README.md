@@ -1,5 +1,7 @@
 # Substance Designer MCP
 
+![Base colour maps of three materials built with this tool: concrete slabs, stylised stone and a metal panel](docs/images/hero.png)
+
 Let Claude (or any MCP-compatible AI assistant) build materials in Adobe
 Substance 3D Designer. You describe the material you want; the assistant adds
 the nodes, connects them, tweaks the settings, looks at the result, and saves
