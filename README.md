@@ -66,7 +66,8 @@ Each picture is a contact sheet the tool made of the material's outputs
 
 Earlier versions of each are kept next to them. The notes in
 [`docs/setups/`](docs/setups/) record what Designer's own sample materials and
-published artist breakdowns do, in my own words.
+published artist breakdowns do, in my own words, including a first look at
+math, mechanical and 3D-printing ideas.
 
 ## Good to know
 
