@@ -87,7 +87,32 @@ def _props(obj, category):
     return [props.getItem(i) for i in range(n)]
 
 
-def _node_summary(node):
+def _readable_type(type_name):
+    """Whether a property of this sd type is safe to read as a plain value.
+    Arrays and structs are skipped: reading an empty array and taking its first
+    item hangs Designer, and gradients are set with sd_set_gradient anyway."""
+    return not any(word in type_name for word in ("Array", "Struct", "Texture", "Resource", "Node"))
+
+
+def _node_params(node):
+    """{parameter id: value} for the readable input parameters of a node."""
+    cat = sd.api.sdproperty.SDPropertyCategory
+    values = {}
+    for prop in _props(node, cat.Input):
+        type_name = type(_call(prop, "getType")).__name__
+        if not _readable_type(type_name):
+            continue
+        conns = _call(node, "getPropertyConnections", prop)
+        if conns is not None and (_call(conns, "getSize", default=0) or 0) > 0:
+            continue  # driven by a connection, so there is no own value to show
+        try:
+            values[prop.getId()] = _plain(_call(node, "getPropertyValue", prop))
+        except Exception:
+            continue
+    return values
+
+
+def _node_summary(node, params=False):
     cat = sd.api.sdproperty.SDPropertyCategory
     definition = _call(node, "getDefinition")
     out = {
@@ -109,6 +134,8 @@ def _node_summary(node):
             })
     if inputs:
         out["inputs"] = inputs
+    if params:
+        out["params"] = _node_params(node)
     if out["definition"] == "sbs::compositing::output":
         ann = cat.Annotation
         info = {}
@@ -156,7 +183,7 @@ def _page(count, offset, limit):
     return start, stop, (stop if stop < count else None)
 
 
-def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False):
+def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False, params=False):
     out = {
         "id": _call(graph, "getIdentifier"),
         "class": type(graph).__name__,
@@ -173,7 +200,7 @@ def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=Fals
         out["definitions"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
     if include_nodes and count:
         start, stop, nxt = _page(count, node_offset, node_limit)
-        out["nodes"] = [_node_summary(nodes.getItem(i)) for i in range(start, stop)]
+        out["nodes"] = [_node_summary(nodes.getItem(i), params) for i in range(start, stop)]
         out["node_offset"] = start
         out["truncated"] = nxt is not None
         if nxt is not None:
@@ -181,13 +208,14 @@ def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=Fals
     return out
 
 
-def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None):
+def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None, params=False):
     """List user packages and their graphs. Ask for nodes only when needed.
 
     Large graphs come in pages: node_limit nodes (at most 1000) starting at
     node_offset; a truncated graph reports next_offset. summary adds a count
     of nodes per definition. package (index or path) and graph (identifier)
-    narrow the answer to one graph, which is the way to page through it."""
+    narrow the answer to one graph, which is the way to page through it.
+    params adds each node's own parameter values (not arrays or gradients)."""
     app = _app()
     if app is None:
         return {"packages": [], "note": "not running inside Designer"}
@@ -212,7 +240,7 @@ def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, p
             if hasattr(res, "getNodes"):
                 if graph is not None and _call(res, "getIdentifier") != graph:
                     continue
-                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary))
+                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary, params))
         result.append(entry)
     if graph is not None and not any(e["graphs"] for e in result):
         raise NotFound("no graph %r in the selected packages" % graph)
