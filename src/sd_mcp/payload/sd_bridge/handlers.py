@@ -432,10 +432,27 @@ def connect(from_node, to_node, from_output=None, to_input=None, package=None, g
     return {"from": [str(from_node), from_output], "to": [str(to_node), to_input]}
 
 
-def set_param(id, value, node=None, category="input", package=None, graph=None):
+INHERITANCE = {"input": "RelativeToInput", "parent": "RelativeToParent", "absolute": "Absolute"}
+
+
+def _inheritance(relative_to):
+    """The SDPropertyInheritanceMethod name for 'input', 'parent' or 'absolute'."""
+    try:
+        return INHERITANCE[str(relative_to).lower()]
+    except KeyError:
+        raise ValueError("relative_to must be one of: input, parent, absolute")
+
+
+def set_param(id, value, node=None, category="input", package=None, graph=None, relative_to=None):
     """Set a property. node=None sets a graph parameter such as $randomseed.
 
-    category is 'input' (default) or 'annotation' (label, identifier, usages...)."""
+    category is 'input' (default) or 'annotation' (label, identifier, usages...).
+    relative_to ('input', 'parent' or 'absolute') also sets how a node's size or
+    format value is inherited; use 'absolute' with $outputsize (log2 values,
+    [4, 4] is 16x16) to stop a cheap node following the graph's big size."""
+    method = _inheritance(relative_to) if relative_to is not None else None
+    if method and node is None:
+        raise ValueError("relative_to applies to a node's property; pass node")
     cat = sd.api.sdproperty.SDPropertyCategory
     _, g = _find_graph(package, graph)
     target = g if node is None else _find_node(g, node)
@@ -443,8 +460,14 @@ def set_param(id, value, node=None, category="input", package=None, graph=None):
     prop = target.getPropertyFromId(id, c)
     if prop is None:
         raise ValueError("no %s property %r" % (category, id))
+    if method:
+        # method first: Designer rewrites the value when the method changes, so set the value after
+        target.setPropertyInheritanceMethod(prop, getattr(sd.api.sdproperty.SDPropertyInheritanceMethod, method))
     target.setPropertyValue(prop, _make_value(prop, value))
-    return {"id": id, "value": _plain(target.getPropertyValue(prop))}
+    out = {"id": id, "value": _plain(target.getPropertyValue(prop))}
+    if method:
+        out["relative_to"] = str(relative_to).lower()
+    return out
 
 
 def _normalize_stops(stops):

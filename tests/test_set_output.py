@@ -40,3 +40,22 @@ class SetOutputWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RelativeTo(unittest.TestCase):
+    def test_names_map_to_methods(self):
+        from sd_bridge import handlers
+        self.assertEqual(handlers._inheritance("Absolute"), "Absolute")
+        self.assertEqual(handlers._inheritance("parent"), "RelativeToParent")
+        self.assertEqual(handlers._inheritance("input"), "RelativeToInput")
+
+    def test_bad_name_and_graph_level_are_rejected(self):
+        from sd_bridge import handlers
+        with self.assertRaises(ValueError):
+            handlers._inheritance("sideways")
+        with self.assertRaises(ValueError):
+            handlers.set_param("$outputsize", [4, 4], relative_to="absolute")
+
+
+if __name__ == "__main__":
+    unittest.main()
