@@ -53,6 +53,15 @@ Materials built entirely through this tool, in [`examples/`](examples/):
 | `stylised_stone_slab_v2.sbs` | Painterly stone slabs |
 | `metal_panel_v2.sbs` | Hard-surface metal panel with edge wear |
 
+Each picture is a contact sheet the tool made of the material's outputs
+(height, normal, base colour, roughness and so on):
+
+![Concrete slabs, v6](docs/images/concrete_slabs_v6_sheet.png)
+
+![Stylised stone slab, v2](docs/images/stylised_stone_slab_v2_sheet.png)
+
+![Metal panel, v2](docs/images/metal_panel_v2_sheet.png)
+
 Earlier versions of each are kept next to them. The notes in
 [`docs/setups/`](docs/setups/) record what Designer's own sample materials and
 published artist breakdowns do, in my own words.
