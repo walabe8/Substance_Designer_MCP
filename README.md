@@ -62,7 +62,10 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
    { "mcpServers": { "substance-designer": { "command": "uvx", "args": ["--from", "<path to this folder>", "sd-mcp"] } } }
    ```
 
-3. Start Designer, then your client, and ask for `sd_ping`.
+3. Start Designer, then your client, and ask for `sd_ping`. Designer shows a
+   toast and a status-bar message when the bridge is ready and again when an
+   MCP client first connects (after ten quiet minutes it announces again).
+   `SD_MCP_NOTIFY=0` turns the messages off.
 
 ## Notes
 
