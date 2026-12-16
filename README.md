@@ -54,6 +54,7 @@ Materials built entirely through this tool, in [`examples/`](examples/):
 | `concrete_slabs_study_v6.sbs` | Concrete slabs with pebbles, five outputs |
 | `stylised_stone_slab_v2.sbs` | Painterly stone slabs |
 | `metal_panel_v2.sbs` | Hard-surface metal panel with edge wear |
+| `gear_plate_fdm.sbs` | A gear plate whose height is stepped into print layers |
 
 Each picture is a contact sheet the tool made of the material's outputs
 (height, normal, base colour, roughness and so on):

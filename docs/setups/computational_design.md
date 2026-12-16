@@ -48,6 +48,14 @@ done inside one node that iterates for you.
   print. In a graph this means keeping stripes, gaps and walls above a
   minimum in output pixels (convert with the graph's pixel size).
 
+## Worked example: `examples/gear_plate_fdm.sbs`
+
+`Stripes` (Shift 0) turned 90 degrees, `Cartesian to polar` for 16 spokes, a
+tip disc and a root disc for the tooth ring, a raised hub, a groove ring and a
+bore, then `Quantize` to 15 layers. Two lessons from building it: the polar
+node maps the horizontal axis to the angle, so spokes need vertical bars, and
+the `Stripes` default Shift of 10 makes the bars diagonal.
+
 ## What is not covered here
 
 - **Pixel processor and function graphs** are where the maths is. This project
