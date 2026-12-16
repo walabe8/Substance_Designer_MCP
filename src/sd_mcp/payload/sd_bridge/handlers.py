@@ -820,7 +820,24 @@ def _output_nodes(g):
             if _call(_call(n, "getDefinition"), "getId") == "sbs::compositing::output"]
 
 
+def _grouped_steps(op):
+    """Decorator for a generator op that edits the graph while it runs (as
+    export_textures does with size and format): everything it does, including
+    the restore, becomes one entry in Edit > Undo. Closing the generator (a
+    cancel) closes the group."""
+    import functools
+
+    def deco(gen_fn):
+        @functools.wraps(gen_fn)
+        def run(*args, **kwargs):
+            with _undo_group("MCP: " + op):
+                return (yield from gen_fn(*args, **kwargs))
+        return run
+    return deco
+
+
 @stepped
+@_grouped_steps("export_textures")
 def export_textures(path, name=None, resolution=1024, bit_depth="16", file_format="png",
                     tile_size_cm=None, height_range_mm=None, normal_convention=None,
                     notes=None, package=None, graph=None):
@@ -1435,7 +1452,7 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
 # Designer's SDHistoryUtils.UndoGroup turns everything inside it into one entry
 # in Edit > Undo, so one tool call is one undo step with a readable name.
 
-UNDOABLE = ("new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param",
+UNDOABLE = ("python", "new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param",
              "set_gradient", "set_output")
 
 

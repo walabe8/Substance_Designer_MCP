@@ -71,6 +71,56 @@ class Undo(unittest.TestCase):
         self.assertEqual(events[2], ("open", "MCP: connect"))
         self.assertIs(events[3][1], KeyError)
 
+    def test_python_and_export_textures_are_grouped(self):
+        self.assertIn("python", self.h.UNDOABLE)
+        self.assertTrue(hasattr(self.h.OPS["python"], "__wrapped__"))
+        self.assertTrue(hasattr(self.h.export_textures, "steps"))
+
+    def test_grouped_steps_hold_one_group_across_yields_and_close_on_cancel(self):
+        events = []
+
+        class Group:
+            def __init__(self, name):
+                events.append(("open", name))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                events.append(("close", exc[0]))
+
+        mod = types.ModuleType("sd.api.sdhistoryutils")
+        mod.SDHistoryUtils = types.SimpleNamespace(UndoGroup=Group)
+        saved = {k: sys.modules.get(k) for k in ("sd", "sd.api", "sd.api.sdhistoryutils")}
+        sys.modules["sd"] = types.ModuleType("sd")
+        sys.modules["sd.api"] = types.ModuleType("sd.api")
+        sys.modules["sd.api.sdhistoryutils"] = mod
+
+        def gen(n):
+            yield (0, 1, "a")
+            yield (1, 1, "b")
+            return n
+
+        wrapped = self.h._grouped_steps("job")(gen)
+        try:
+            g = wrapped(5)
+            next(g)
+            next(g)
+            self.assertEqual(events, [("open", "MCP: job")])
+            with self.assertRaises(StopIteration) as cm:
+                next(g)
+            self.assertEqual(cm.exception.value, 5)
+            g2 = wrapped(1)
+            next(g2)
+            g2.close()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+        self.assertEqual([e[0] for e in events], ["open", "close", "open", "close"])
+
 
 if __name__ == "__main__":
     unittest.main()
