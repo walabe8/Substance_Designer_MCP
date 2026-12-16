@@ -58,8 +58,8 @@ Ordered roughly by value.
 - **Receipts.** A log of what the agent changed, to review or undo.
 - **Undo.** Done: each edit tool call (new package, graph or node, move,
   delete, connect, set parameter) is one named undo step, "MCP: <op>", through
-  Designer's `SDHistoryUtils.UndoGroup`. Still to do: group `sd_jobs` and
-  `sd_python` runs, and confirm the grouping in Edit > Undo for each op.
+  Designer's `SDHistoryUtils.UndoGroup`. `sd_python` runs and `export_textures` are grouped too. Still to do:
+  confirm the labels in Edit > Undo by eye.
 
 ## Tool coverage
 

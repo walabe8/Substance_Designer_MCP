@@ -73,7 +73,7 @@ MCP client --stdio--> sd-mcp --127.0.0.1 + token--> sd_bridge (inside Designer)
   `PYTHONPATH=src python -m sd_mcp ...` instead.
 - `sd_capture` and `sd_export_textures` / `sd_export_sbsar` exist. `sd_compare` does too.
 - `sd_inspect` with `params` reads each node's own parameter values back; `sd_set_gradient` sets gradient stops and `sd_set_output` names an output and tags its usage (baseColor, normal, roughness and so on).
-- `examples/concrete_slabs_study.sbs` is a concrete slab material built entirely through these tools. `scripts/sbs_summary.py` summarises any .sbs, and `docs/setups/` records what the shipped materials and published artist breakdowns do.
+- `examples/concrete_slabs_study.sbs` is a concrete slab material built entirely through these tools; `examples/stylised_stone_slab_wip.sbs` is an unfinished stylised stone slab. `scripts/sbs_summary.py` summarises any .sbs, and `docs/setups/` records what the shipped materials and published artist breakdowns do.
 
 ## Several Designers, busy and errors
 
