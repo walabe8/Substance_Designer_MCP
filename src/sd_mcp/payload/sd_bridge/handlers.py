@@ -332,6 +332,14 @@ def _vector_values(suffix, value):
     return [conv(x) for x in value]
 
 
+def _enum_ids(prop):
+    """Names of an enum property's choices, in Designer's order."""
+    try:
+        return [str(e.getId()) for e in prop.getType().getEnumerators()]
+    except Exception:
+        return []
+
+
 def _make_value(prop, value):
     """Build an SDValue of the right type for prop from plain JSON data."""
     type_name = type(prop.getType()).__name__          # e.g. SDTypeFloat2
@@ -339,10 +347,12 @@ def _make_value(prop, value):
     mod = getattr(sd.api, "sdvalue" + suffix.lower())
     cls = getattr(mod, "SDValue" + suffix)
     if suffix == "Enum":
-        type_id = prop.getType().getId()
+        # SDValueEnum.sFromValue / sFromValueId can block Designer for minutes.
+        # An int value is accepted for an enum property and takes no time.
         if isinstance(value, str) and not value.lstrip("-").isdigit():
-            return cls.sFromValueId(type_id, value)
-        return cls.sFromValue(type_id, int(value))
+            raise ValueError("enum property %r takes a number, not %r; choices in order: %s"
+                             % (prop.getId(), value, ", ".join(_enum_ids(prop))))
+        return sd.api.sdvalueint.SDValueInt.sNew(int(value))
     if suffix in ("Float", "Int", "Bool", "String"):
         conv = {"Float": float, "Int": int, "Bool": bool, "String": str}[suffix]
         return cls.sNew(conv(value))
@@ -868,7 +878,7 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
         for p in (p_size, p_fmt):
             g.setPropertyInheritanceMethod(p, meth.Absolute)
         g.setPropertyValue(p_size, sd.api.sdvalueint2.SDValueInt2.sNew(sd.api.sdbasetypes.int2(log2, log2)))
-        g.setPropertyValue(p_fmt, sd.api.sdvalueenum.SDValueEnum.sFromValue(p_fmt.getType().getId(), BIT_DEPTHS[bit_depth]))
+        g.setPropertyValue(p_fmt, sd.api.sdvalueint.SDValueInt.sNew(BIT_DEPTHS[bit_depth]))
         yield (0, 1, "computing")
         g.compute()
         ann = cat.Annotation

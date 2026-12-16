@@ -30,6 +30,6 @@ How an unattended Claude session works on this repository. Read this, then
 - Keep private information (names, emails, paths outside the repo) out of anything published or sent outside.
 - `~/.nscr-houdini-mcp` belongs to a different project; leave it alone.
 
-## Known hazard
+## Known hazard (fixed)
 
-Setting Int enum parameters on library nodes with `set_param` (for example `Pattern` on a shape, `normal_format` on height-to-normal) can block Designer's main thread for minutes. Leave them at their defaults, or test one with a short timeout first.
+Designer's `SDValueEnum.sFromValue` / `sFromValueId` can block the main thread for minutes. The bridge no longer calls them: enum properties are set with a plain int (`SDValueInt`), which takes about 0.05 s. `set_param` on an enum takes the number; a name is refused with the list of choices. If a new `sFromValue`-style call is ever needed, time it alone first.
