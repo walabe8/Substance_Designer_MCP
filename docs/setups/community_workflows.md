@@ -6,9 +6,7 @@ graph; the pictures I looked at show layout and node families, not parameters.
 
 Sources read: Stan Brown's "History Hewn in Stone" write-up on Behance and his
 concrete tutorial PDF; Louise Melin's "Project Lepidora" project on ArtStation
-(I looked at the stone slab graph screenshot; the project also lists graph
-images for stone edge, meadow, waterfall, lion mouth and stylized normal that I
-did not open); Daniel Thiger's ArtStation (Dete Trim Toolkit and node pack posts);
+(all 14 graph and technique images in the project were opened, not the renders); Daniel Thiger's ArtStation (Dete Trim Toolkit and node pack posts);
 the Behance "Substance 3D Designer" gallery (almost all renders, no setups);
 and the .sbs files in Designer's `resources/packages` (see
 [bundled_materials.md](bundled_materials.md)).
@@ -48,6 +46,61 @@ Brown used the Spline system for brushstrokes and the mask-to-path function for
 brick lines along a curve. Her stylized pipeline is quantize, Kuwahara and
 anisotropic Kuwahara filtering, swirly grass from vector fields and custom cell
 patterns. None of these have MCP support yet beyond `sd_python`.
+
+## Louise Melin's Lepidora project in detail
+
+Two packages with 9 commented graphs (Meadow, Stylized Normal, Bush, Fountain
+Mouth, Stone Edge, Stone Slab, Waterfall, plus Fish and Luminescent Stream in
+the second). The meadow graph is the master: it covers every technique reused
+elsewhere, and annotation gets sparser down the list.
+
+**How she lays graphs out.** Long graphs are split so each step is separate and
+reads left to right. No parameters are exposed; instead the spots where she
+thinks one would make sense are highlighted in blue. Each graph also ships with
+a simplified frame-level sketch: the screenshots are coloured, labelled boxes
+(Height, Normal, Colors, Material Blend, Masks, Roughness, Translucency,
+Emissive, Opacity) joined by wires. Frames are colour-coded by channel: purple
+for normal, orange for colours, red for blends, black for masks.
+
+**Techniques shown**
+- Custom cell pattern: a tile sampler plots points, random values and a mask
+  thin them, then distance and edge detect give stone-like cells. Fewer points
+  make bigger cells. Reducing position randomness avoids the Voronoi cliche.
+- Stylized cracks in the normal: do not only subtract a crack pattern from
+  height. Also give each crack island a random angle through a flood fill, so
+  the crack becomes the meeting line of two tilted slopes.
+- Stylize a normal with the Kuwahara node (anisotropic Kuwahara); rotating the
+  anisotropy angle breaks up the smoothed contours.
+- Quantize Color turns soft normals into sharp facets; raise contour smoothing
+  and switch the colour space to RGB for normal data. Anisotropic Kuwahara and
+  MLV Color fix normal artifacts.
+- Swirly grass: scatter a blade shape with a tile sampler (colour per blade from
+  a random discrete normal), then a non-uniform directional warp with a clouds
+  noise for the swirl.
+- Colour like a painter: start from a few flat palette colours, average them with
+  non-uniform directional warp, flatten with MLV Color, then bring detail back
+  with a second warp at max.
+- Directional (anisotropic) noise: set the node's output size to a non-square
+  ratio, then square it back by switching the next node to an absolute size,
+  rather than squashing with a 2D transform. It is faster and does not break
+  tiling.
+
+**Optimisation tips (inheritance of output size)**
+- A gradient only needs about 16 pixels along its driving axis (16x512, or 1
+  pixel on the GPU engine).
+- Uniform colour nodes can be set to an absolute 16x16.
+- Patterns that will be scattered need no higher resolution than the pixels they
+  occupy (a 64x64 shape inside a tile generator).
+
+## Dete's tools
+
+The Dete Node Pack is ten custom nodes (sbsar) for repetitive jobs; the preview
+names Cracks Gen, Blend Multi (many inputs using the one blend node), Cables
+and Polish. The Pipe tool screenshot shows the pattern: several grid-aligned
+inputs fan into one hub node, whose side panel exposes grid size, overlay,
+tiling, flip and mode. Setups are hub-and-spoke rather than long chains. The
+tutorial posts (bark, plaster wall, spaghetti and others) are video products
+with no graph images to read.
 
 ## What the shipped materials teach
 
@@ -91,7 +144,10 @@ albedo from gradient maps, roughness as a constant 0.62 plus small steps
 - Frames, comments and pins: the Designer API supports them
   (`SDGraphObjectFrame`), and every source above uses frames to organise
   graphs. The request was put on hold, so nothing is built.
-- Spline and path nodes, and Designer 15 nodes such as Kuwahara: reachable only
-  through `sd_python` today.
+- Spline and path nodes, and Designer 15 nodes such as Kuwahara and Quantize
+  Color: reachable only through `sd_python` today.
+- The size-inheritance tips are untested here: setting a node's output size to
+  an absolute value goes through `sd_set_param` on `$outputsize`, and I have not
+  verified that route live.
 - Pages on Behance for most gallery projects show renders only, so there is no
   setup information to extract from them.
