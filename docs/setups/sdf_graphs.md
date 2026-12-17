@@ -80,6 +80,29 @@ Lessons:
   scene position, so shapes only need a shared offset node when they move
   together.
 
+### Second model: open enclosure with screw standoffs
+
+`examples/sdf_enclosure_tray.sbs` (spec: `examples/sdf_enclosure_tray_spec.json`):
+a rounded box minus a slightly smaller rounded cavity that runs past the top
+(open tray), four cylinder standoffs mirrored with `symmetry`, chamfer-joined
+to the tray, with a screw hole subtracted from each, then `set_color` and
+`set_roughness` for a blue-grey painted look.
+
+![Open enclosure tray](../images/sdf_enclosure_tray.png)
+
+What did not work, so the next attempt can skip it:
+
+- `3d_sdf_op_shell` on the body followed by a box subtraction left a stray
+  lid-shaped piece. Cavity subtraction is the reliable way to hollow a box.
+- A row of vent slots made with `3d_sdf_op_repeat_mirror` did not appear where
+  I expected; I did not work out its origin and spacing rules.
+- Standoffs placed with a cylinder `height` and `center_position` stuck out
+  below the base in one attempt; moving them up fixed it, but I did not pin
+  down the size convention. A side-by-side test of a 0.5 cube and a 0.5-high
+  cylinder looked the same height, so heights appear to be full, not half.
+- The viewer's bounding frame fades anything outside it; a model that touches
+  the frame edge shows a faded patch.
+
 ## Not covered
 
 I have not read the 3D viewer's camera and material inputs in detail, the Shape splatter v2 SDF
