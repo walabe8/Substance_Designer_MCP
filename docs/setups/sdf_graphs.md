@@ -76,10 +76,25 @@ Findings from the live checks:
 The node-only route is the recipe `sdf_smooth_union` (max blend, blur, levels
 threshold): verified live on a circle and a rounded box, the join gets a fillet.
 
+## Raymarched model (item 20, study)
+
+`examples/sdf_raymarch_study.sbs`: a sphere and a rounded box, sphere-traced inside one
+Pixel processor, output as hit depth (height) and a normal made from it. The camera is
+orthographic: each pixel is a ray from (u, v, 0) along +z. 12 unrolled steps, about 440
+function nodes; capture at 256 px took a few seconds.
+
+How: variables with `set`/`get_float1` (name in the string constant), `sequence` to
+order the steps, `ifelse` to separate hit from miss, and the 3D distance functions in
+`fgraph.py` (`sphere3`, `box3`, `march_depth`). `set` and `get` work; `ifelse`, `lr`
+and `gt` return a bool, so `mul` of a comparison gives 0 (wrap it in `ifelse`).
+
+The `while` node (inputs init, cond, loop, plus an int constant) returned black in
+five variants I tried (constant-true condition, `t<5`, preset variable); I do not know
+its contract, so the march is unrolled. Worth reading Designer's function-node docs.
+Edges of the silhouette are rough with 12 steps; more steps or a smaller eps help
+but multiply the node count. It is a one-view depth map, not a 3D model.
+
 ## Limits and open questions
 
-- The function node list has `while` (init, cond, loop), `ifelse`, `set` and
-  `get_float1..4`, so a loop-based raymarcher looks possible in a function graph. Not
-  tried yet (item 20); it needs variables set through `set`/`get_*`.
 - Unproven: whether the 3D viewer node takes a function graph that I can fill the same
   way (its input is described as an SDF scene function).

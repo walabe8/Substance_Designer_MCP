@@ -69,6 +69,30 @@ class Builder:
     def clamp01(self, a):
         return self.minimum(self.maximum(a, self.f(0.0)), self.f(1.0))
 
+    # variables and loops (function graph "set", "get_float1", "sequence", "while")
+    def set_var(self, name, value):
+        return self._add("set", {"value": value}, const=["string", name])
+
+    def get_var(self, name):
+        return self._add("get_float1", const=["string", name])
+
+    def seq(self, first, last):
+        """Run `first`, then `last`; the value is `last`'s."""
+        return self._add("sequence", {"seqin": first, "seqlast": last})
+
+    def less(self, a, b): return self._bin("lr", a, b)
+    def greater(self, a, b): return self._bin("gt", a, b)
+    def both(self, a, b): return self._bin("and", a, b)
+
+    def loop(self, init, cond, body, max_iter):
+        return self._add("while", {"init": init, "cond": cond, "loop": body}, const=["int", int(max_iter)])
+
+    def f3(self, x, y, z):
+        return self._add("const_float3", const=["float3", [float(x), float(y), float(z)]])
+
+    def vec3(self, v2, z):
+        return self._add("vector3", {"componentsin": v2, "componentslast": z})
+
     def gray_rgba(self, v):
         """Grey float4 with alpha 1 from a float (the Pixel processor needs a float4)."""
         v2 = self.vec2(v, v)
@@ -124,14 +148,53 @@ def height_from_distance(b, d, scale=4.0):
     return b.gray_rgba(b.clamp01(b.sub(b.f(0.5), b.mulscalar(d, b.f(scale)))))
 
 
+# 3D signed distance shapes, for a ray that starts at (u, v, 0) and travels along +z.
+# `p` is a float3 node; build it with point3().
+
+def point3(b, var="t"):
+    return b.vec3(b.pos(), b.get_var(var))
+
+
+def sphere3(b, p, c, r):
+    return b.sub(b.length(b.sub(p, b.f3(*c))), b.f(r))
+
+
+def box3(b, p, c, half, rounding=0.0):
+    h = tuple(x - rounding for x in half)
+    q = b.sub(b.abs(b.sub(p, b.f3(*c))), b.f3(*h))
+    outside = b.length(b.maximum(q, b.f3(0.0, 0.0, 0.0)))
+    m = b.maximum(b.maximum(b.comp(q, 0), b.comp(q, 1)), b.comp(q, 2))
+    d = b.add(outside, b.minimum(m, b.f(0.0)))
+    return b.sub(d, b.f(rounding)) if rounding else d
+
+
+def march_depth(b, scene, steps=16, eps=0.004, far=1.0):
+    """Sphere-trace `scene(b, p)` (returns a distance node) with `steps` unrolled steps.
+
+    The function graph's `while` node did not run in live checks, so the loop is unrolled:
+    each step sets t = t + distance(p(t)). Returns a float: 1 - t where the ray hit, else 0.
+    """
+    chain = b.set_var("t", b.f(0.0))
+    for _ in range(steps):
+        d = scene(b, point3(b))
+        step = b.set_var("t", b.add(b.get_var("t"), d))
+        chain = b.seq(chain, step)
+    final = scene(b, point3(b))
+    hit = b.less(b.abs(final), b.f(eps))
+    depth = b.clamp01(b.sub(b.f(far), b.get_var("t")))
+    return b.seq(chain, b._add("ifelse", {"condition": hit, "ifpath": depth, "elsepath": b.f(0.0)}))
+
+
 # Interpreter that runs inside Designer through the `python` op.
 _INTERPRETER = r'''
 import json as _json
 from sd.api.sdvaluefloat import SDValueFloat
 from sd.api.sdvaluefloat2 import SDValueFloat2
+from sd.api.sdvaluefloat3 import SDValueFloat3
 from sd.api.sdvalueint import SDValueInt
+from sd.api.sdvaluebool import SDValueBool
 from sd.api.sdvaluestring import SDValueString
-from sd.api.sdbasetypes import float2
+from sd.api.sdbasetypes import float2, float3
 _plan = _json.loads(PLAN)
 _C = sd.api.sdproperty.SDPropertyCategory
 _mgr = app.getPackageMgr()
@@ -154,8 +217,9 @@ for _s in _plan["nodes"]:
     if _s["const"]:
         _kind, _val = _s["const"]
         _v = {"float": lambda v: SDValueFloat.sNew(v), "int": lambda v: SDValueInt.sNew(v),
-              "string": lambda v: SDValueString.sNew(v),
-              "float2": lambda v: SDValueFloat2.sNew(float2(v[0], v[1]))}[_kind](_val)
+              "string": lambda v: SDValueString.sNew(v), "bool": lambda v: SDValueBool.sNew(v),
+              "float2": lambda v: SDValueFloat2.sNew(float2(v[0], v[1])),
+              "float3": lambda v: SDValueFloat3.sNew(float3(v[0], v[1], v[2]))}[_kind](_val)
         _nd.setInputPropertyValueFromId("__constant__", _v)
 for _s in _plan["nodes"]:
     for _inp, _src in _s["in"].items():

@@ -26,6 +26,24 @@ class PlanTests(unittest.TestCase):
         plan = b.plan(fgraph.height_from_distance(b, fgraph.union(b, d, a)))
         json.dumps(plan)
 
+    def test_march_depth_plan(self):
+        b = fgraph.Builder()
+
+        def scene(b, p):
+            return b.minimum(fgraph.sphere3(b, p, (0.4, 0.5, 0.5), 0.2),
+                             fgraph.box3(b, p, (0.6, 0.5, 0.5), (0.1, 0.1, 0.1), rounding=0.02))
+
+        out = fgraph.march_depth(b, scene, steps=3)
+        plan = b.plan(b.gray_rgba(out))
+        defs = [n["def"] for n in plan["nodes"]]
+        self.assertEqual(defs.count("set"), 4)  # t = 0 and three steps
+        self.assertNotIn("while", defs)  # the while node did not run live
+        ids = {n["id"] for n in plan["nodes"]}
+        for n in plan["nodes"]:
+            for src in n["in"].values():
+                self.assertIn(src, ids)
+        compile(fgraph.code(plan, 0, "g", "1"), "<fgraph>", "exec")
+
     def test_code_compiles_and_embeds_plan(self):
         b = fgraph.Builder()
         plan = b.plan(fgraph.height_from_distance(b, fgraph.circle(b, (0.5, 0.5), 0.3)))
