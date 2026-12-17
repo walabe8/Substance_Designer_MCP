@@ -85,7 +85,7 @@ Lessons:
 `examples/sdf_enclosure_tray.sbs` (spec: `examples/sdf_enclosure_tray_spec.json`):
 a rounded box minus a slightly smaller rounded cavity that runs past the top
 (open tray), four cylinder standoffs mirrored with `symmetry`, chamfer-joined
-to the tray, with a screw hole subtracted from each, then `set_color` and
+to the tray, with a screw hole subtracted from each, five vent slots on one end wall with `repeat_mirror`, then `set_color` and
 `set_roughness` for a blue-grey painted look.
 
 ![Open enclosure tray](../images/sdf_enclosure_tray.png)
@@ -94,10 +94,12 @@ What did not work, so the next attempt can skip it:
 
 - `3d_sdf_op_shell` on the body followed by a box subtraction left a stray
   lid-shaped piece. Cavity subtraction is the reliable way to hollow a box.
-- A row of vent slots made with `3d_sdf_op_repeat_mirror` did not show in the
-  render. A later test of the node on spheres shows how it works (below), so
-  the slots were probably cut but sat on the far wall or off the viewer's
-  fixed camera; I did not re-check the enclosure.
+- Vent slots with `3d_sdf_op_repeat_mirror` only showed one copy when the slot
+  was drawn away from the origin along the repeat axis. The repeated shape
+  must be centred on that axis (cell 0 at the origin); then `amount_pos` and
+  `amount_neg` spread copies either side. The final model uses y = 0 with two
+  copies each way. Slots on the wall that faces away from the camera, or
+  seen edge-on, also looked missing; the camera is fixed.
 - Standoffs placed with a cylinder `height` and `center_position` stuck out
   below the base in one attempt; moving them up fixed it, but I did not pin
   down the size convention. The bolt study below shows the cylinder `height` is a half-height.

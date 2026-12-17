@@ -106,6 +106,44 @@
       "set": {
         "roughness": 0.45
       }
+    },
+    "slot": {
+      "def": "3d_sdf_cube",
+      "set": {
+        "size": [
+          0.3,
+          0.04,
+          0.1
+        ],
+        "center_position": [
+          0.65,
+          0,
+          0.28
+        ]
+      }
+    },
+    "slots": {
+      "def": "3d_sdf_op_repeat_mirror",
+      "set": {
+        "amount_pos": [
+          0,
+          2,
+          0
+        ],
+        "amount_neg": [
+          0,
+          2,
+          0
+        ],
+        "spacing": [
+          0,
+          0.14,
+          0
+        ]
+      }
+    },
+    "vented": {
+      "def": "3d_sdf_op_subtraction"
     }
   },
   "links": [
@@ -156,6 +194,21 @@
     ],
     [
       "open",
+      "vented",
+      "sdf_1"
+    ],
+    [
+      "slot",
+      "slots",
+      "sdf"
+    ],
+    [
+      "slots",
+      "vented",
+      "sdf_2"
+    ],
+    [
+      "vented",
       "withposts",
       "sdf_1"
     ]
