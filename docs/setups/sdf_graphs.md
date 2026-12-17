@@ -98,10 +98,28 @@ What did not work, so the next attempt can skip it:
   I expected; I did not work out its origin and spacing rules.
 - Standoffs placed with a cylinder `height` and `center_position` stuck out
   below the base in one attempt; moving them up fixed it, but I did not pin
-  down the size convention. A side-by-side test of a 0.5 cube and a 0.5-high
-  cylinder looked the same height, so heights appear to be full, not half.
+  down the size convention. The bolt study below shows the cylinder `height` is a half-height.
 - The viewer's bounding frame fades anything outside it; a model that touches
   the frame edge shows a faded patch.
+
+### Third model: threaded hex bolt with washer
+
+`examples/sdf_hex_bolt.sbs` (spec: `examples/sdf_hex_bolt_spec.json`): a core
+cylinder plus a `3d_sdf_helix` thread, clipped to the shaft length with an
+intersection and joined with a smooth union; a hex prism intersected with a
+capped cone for a chamfered head; a washer; then colour, metalness 1 and
+roughness 0.35.
+
+![Threaded hex bolt](../images/sdf_hex_bolt.png)
+
+**Size convention found by this model.** With the cylinder `height` set to the
+full shaft length, a peg stuck out above the head; halving it removed the peg.
+So `3d_sdf_cylinder` `height` behaves as a half-height (the shape spans centre
+plus or minus height). The same likely holds for other primitives'
+`size`/`height` inputs, and it explains the standoffs that stuck out below the
+tray base. I checked only the cylinder directly. Another surprise: the helix
+`height` is also not a clipped length, so the thread ran well past the
+intended shaft until I intersected it with a cylinder.
 
 ## Not covered
 
