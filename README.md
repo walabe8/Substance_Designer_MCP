@@ -1,22 +1,26 @@
 # Substance Designer MCP
 
-![Three spheres shaded with materials built with this tool: concrete slabs, stylised stone and a metal panel](docs/images/hero.png)
+![Three spheres shaded with study materials built with this tool: concrete slabs, stylised stone and a metal panel](docs/images/hero.png)
 
-Let Claude (or any MCP-compatible AI assistant) build materials in Adobe
-Substance 3D Designer. You describe the material you want; the assistant adds
-the nodes, connects them, tweaks the settings, looks at the result, and saves
-the file.
+An MCP server that lets an AI assistant (Claude or any MCP client) work inside
+Adobe Substance 3D Designer. It is meant as a helper for the tedious or
+confusing parts of the job, not as a replacement for the artist: the assistant
+can look at your graph, answer "how do I set up X?", build or adjust a small
+group of nodes, render the result so you can check it, and save the file.
+
+It does not make finished, art-directed materials on its own. The examples
+below are blockouts and study pieces; they show that the tool works, not that
+it can match a hand-made material.
 
 > Not affiliated with or endorsed by Adobe. You need your own Substance 3D
 > Designer licence.
 
-## What it can do
+## What it is good for
 
-- **Look at your graphs:** list packages, graphs, nodes and their settings.
-- **Build:** create graphs and nodes, connect them, set parameters and gradients, save.
-- **Check its work:** render a node, a 3x3 tiled view to spot seams, or a contact sheet of every output.
-- **Export:** write textures (png, tif, exr and more) or an `.sbsar`.
-- **Compare:** put a result next to a reference image and describe the differences.
+- **Unblocking you:** find a node's parameter names, see what a graph does, explain a setup.
+- **Tedious steps:** rename or retype many settings, wire repeated chains, set up outputs, export textures (png, tif, exr, `.sbsar`).
+- **Small node groups:** a bevel with ambient occlusion, a tile scatter, height quantised to print layers. Short chunks work best.
+- **Checking its work:** render any node, a 3x3 tiled view to spot seams, a contact sheet of every output, or a side-by-side with a reference image.
 - **Anything else:** run Python inside Designer.
 
 ## Install
@@ -40,14 +44,14 @@ You need Substance 3D Designer, Python 3.9 or newer, and [`uv`](https://docs.ast
    ```
 
 3. **Try it.** Open Designer, start your assistant, and ask it to run `sd_ping`.
-   Then try: *"Make a worn metal panel material and show me a contact sheet."*
+   Then try: *"List the nodes in my graph and tell me which setting controls the bevel width."*
 
 If something doesn't work, `uvx --from . sd-mcp bridge status` shows whether the
 plugin is installed and answering.
 
 ## Examples
 
-Materials built entirely through this tool, in [`examples/`](examples/):
+Study pieces built through this tool, in [`examples/`](examples/). Treat them as blockouts:
 
 | File | What it is |
 |---|---|
