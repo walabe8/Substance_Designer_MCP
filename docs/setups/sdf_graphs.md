@@ -1,0 +1,85 @@
+# SDF graphs and function graphs in Designer (study)
+
+A study, not a finished material. Written from a live check in Designer 16.1.1 and a
+search of the node library; the ideas are the general "signed distance field" idea
+(a function that returns the distance to a shape), not anyone's published graph.
+
+## What is built in
+
+Search results from `sd_node_types`:
+
+- `sbs::compositing::pixelprocessor` runs a function graph once per pixel.
+  The function reads `$pos` (a float2 from 0 to 1) and returns a colour. This is where
+  real equations go.
+- `sbs::compositing::valueprocessor` is the same idea for one value (no image).
+- `sbs::compositing::fxmaps` is the iterative quad-drawing node (needs its own graph).
+- `sbs::compositing::distance` turns a mask into a distance gradient (a raster SDF).
+- `lib::3d_viewer::3d_viewer` (tag SDF): renders an SDF or intersection scene that is
+  defined by a function graph, with camera and light. This is Designer's built-in
+  raymarcher, so a hand-built raymarcher is not needed to see an SDF model.
+- `lib::reaction_diffusion::reaction_diffusion` (and `_iteration`): feedback pattern.
+- Shapes and gradients: `lib::pattern_shape::shape`, `lib::gradient_radial`,
+  `gradient_circular`, `gradient_axial`, `cartesian_to_polar*`, `polar_to_cartesian*`.
+- 3D helpers worth a look: `3d_volume_mask`, `3d_worley_noise`, `3d_texture_jump_flood`.
+- Not found: nothing named raymarch or metaball.
+
+## Function graphs through the bridge (item 16): works
+
+The bridge has no tool for it, but the `python` op is enough.
+
+1. Make the node: `new_node` with `sbs::compositing::pixelprocessor`.
+2. Get its function graph: `fg = node.newPropertyGraph(prop, "SDSBSFunctionGraph")`
+   where `prop = node.getPropertyFromId("perpixel", SDPropertyCategory.Input)`.
+   Afterwards `node.getPropertyGraph(prop)` returns it. (The property value itself
+   stays `None`; `sd_inspect` shows `perpixel: null` even when a graph exists.)
+3. Add nodes with `fg.newNode("sbs::function::<name>")` and wire them with
+   `a.newPropertyConnectionFromId("unique_filter_output", b, "<input id>")`.
+   Constants use the input `__constant__`; `get_float2` reads a name from a string
+   constant (`"$pos"`).
+4. Finish with `fg.setOutputNode(node, True)`. The output must be a float4 when the
+   Pixel processor is in colour mode (the default).
+5. A new graph has `$outputsize` [0, 0], which is a 1x1 image. Set it with
+   `set_param $outputsize [8, 8]` before capturing.
+
+Function node ids exist for `const_float1..4`, `vector2..4`, `swizzle1..4`, `sub`,
+`mul`, `dot`, `sqrt`, `abs`, `lerp`, `samplelum`, `samplecol`, `get_float1..4` and more
+(85 in all, `fg.getNodeDefinitions()`). Input ids: arithmetic uses `a`, `b`;
+`vector2/3/4` use `componentsin` (the leading part) and `componentslast` (the last
+component), so a float4 is `vector4(vector3(vector2(x, y), z), w)`.
+
+Gotcha: `tofloat4` is a type conversion, not a broadcast. Feeding it a float returned
+all zeros (transparent black) in the capture. Build the float4 with `vector4`.
+
+Verified: circle distance `abs(length($pos - 0.5) - 0.3)` rendered as a ring-shaped
+gradient (centre pixel 73/255 = 0.29, corner 89/255), so `$pos`, arithmetic and the
+output node all work. The 3D viewer's function graph was not built yet.
+
+## 2D SDF kit (item 19)
+
+`src/sd_mcp/fgraph.py` holds a small expression builder (`circle`, `box` with optional
+corner rounding, `union`, `intersect`, `subtract`, `smooth_union`, `height_from_distance`)
+and `install()`, which sends the plan to a Pixel processor through the `python` op.
+`examples/sdf_shapes.sbs` (study): a circle smooth-unioned with a rounded box, a hole
+cut out, as a height and a world-units normal; plus the node-only version below.
+
+Findings from the live checks:
+- `min`, `max`, `abs`, `sub`, `dot`, `sqrt`, `lerp`, `div`, `neg`, `swizzle1` (constant is
+  an int, 0 = x, 1 = y) all work and act per component on a float2.
+- `mulscalar` returned 0 everywhere; use `mul` with a float constant.
+- The Pixel processor in colour mode gives RGBA. A grayscale node after it (the
+  height-to-normal node here) saw a flat result until a Grayscale conversion node sat in
+  between. Put one after every colour Pixel processor that feeds grayscale nodes.
+- A distance shown as grey looks soft; for a height use a steep ramp
+  (`height_from_distance` scale 10-30) so the edge is a short slope. A box's inside
+  distance has a ridge along its middle (the medial axis), which is correct, not a bug.
+
+The node-only route is the recipe `sdf_smooth_union` (max blend, blur, levels
+threshold): verified live on a circle and a rounded box, the join gets a fillet.
+
+## Limits and open questions
+
+- The function node list has `while` (init, cond, loop), `ifelse`, `set` and
+  `get_float1..4`, so a loop-based raymarcher looks possible in a function graph. Not
+  tried yet (item 20); it needs variables set through `set`/`get_*`.
+- Unproven: whether the 3D viewer node takes a function graph that I can fill the same
+  way (its input is described as an SDF scene function).

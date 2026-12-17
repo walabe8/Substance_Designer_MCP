@@ -1,0 +1,60 @@
+{
+  "name": "sdf_smooth_union",
+  "summary": "Join two white-on-black masks into one with a smooth fillet where they meet (max, blur, threshold). A raster stand-in for an SDF smooth union.",
+  "inputs": {
+    "a": {
+      "node": "join",
+      "to_input": "source"
+    },
+    "b": {
+      "node": "join",
+      "to_input": "destination"
+    }
+  },
+  "nodes": {
+    "join": {
+      "def": "sbs::compositing::blend",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "blendingmode": 5
+      }
+    },
+    "soft": {
+      "def": "sbs::compositing::blur",
+      "x": 200,
+      "y": 0
+    },
+    "cut": {
+      "def": "sbs::compositing::levels",
+      "x": 400,
+      "y": 0
+    }
+  },
+  "links": [
+    ["join", "soft"],
+    ["soft", "cut"]
+  ],
+  "outputs": {
+    "mask": "cut"
+  },
+  "settings": {
+    "blur": {
+      "node": "soft",
+      "param": "intensity",
+      "default": 12.0
+    },
+    "threshold_low": {
+      "node": "cut",
+      "param": "levelinlow",
+      "default": [0.4, 0.4, 0.4, 0.4]
+    },
+    "threshold_high": {
+      "node": "cut",
+      "param": "levelinhigh",
+      "default": [0.5, 0.5, 0.5, 0.5]
+    }
+  },
+  "notes": "Lower threshold values grow the shapes and fill the join more. Study.",
+  "verified": "2026-12-16 in Designer 16.1.1: circle + rounded box masks joined with a fillet, checked by capture (blendingmode 5 is max/lighten, blur intensity 12, levels 0.4-0.5)"
+}
