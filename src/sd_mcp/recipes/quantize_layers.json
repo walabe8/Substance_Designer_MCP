@@ -1,17 +1,50 @@
 {
   "name": "quantize_layers",
   "summary": "Step a height map into flat layers (for 3D printing or a stepped look) and make a normal map from it.",
-  "inputs": {"height": {"node": "q"}},
+  "inputs": {
+    "height": {
+      "node": "q"
+    }
+  },
   "nodes": {
-    "q": {"def": "lib::quantize::quantize_grayscale", "x": 0, "y": 0},
-    "normal": {"def": "lib::height_to_normal_world_units::height_to_normal_world_units_2", "x": 200, "y": 0}
+    "q": {
+      "def": "lib::quantize::quantize_grayscale",
+      "x": 0,
+      "y": 0
+    },
+    "normal": {
+      "def": "lib::height_to_normal_world_units::height_to_normal_world_units_2",
+      "x": 200,
+      "y": 0
+    }
   },
-  "links": [["q", "normal"]],
-  "outputs": {"height": "q", "normal": "normal"},
+  "links": [
+    [
+      "q",
+      "normal"
+    ]
+  ],
+  "outputs": {
+    "height": "q",
+    "normal": "normal"
+  },
   "settings": {
-    "layers": {"node": "q", "param": "Quantize", "default": 15},
-    "surface_size_cm": {"node": "normal", "param": "surface_size", "default": 60.0},
-    "height_depth_cm": {"node": "normal", "param": "height_depth", "default": 8.0}
+    "layers": {
+      "node": "q",
+      "param": "Quantize",
+      "default": 15
+    },
+    "surface_size_cm": {
+      "node": "normal",
+      "param": "surface_size",
+      "default": 60.0
+    },
+    "height_depth_cm": {
+      "node": "normal",
+      "param": "height_depth",
+      "default": 8.0
+    }
   },
-  "notes": "layers = total height divided by layer height, e.g. 3 mm at 0.2 mm is 15."
+  "notes": "layers = total height divided by layer height, e.g. 3 mm at 0.2 mm is 15.",
+  "verified": "2026-12-16 in Designer 16.1.1: applied through the bridge and checked by capture"
 }

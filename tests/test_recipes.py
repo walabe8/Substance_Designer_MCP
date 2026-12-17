@@ -11,6 +11,10 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(r["name"], n)
             self.assertEqual(recipes.validate(r), [], n)
 
+    def test_every_shipped_recipe_says_how_it_was_verified(self):
+        for n in recipes.names():
+            self.assertIn("verified", recipes.load(n), n)
+
     def test_no_recipe_sets_an_enum_by_name_or_align(self):
         for n in recipes.names():
             for node in recipes.load(n)["nodes"].values():

@@ -1,16 +1,97 @@
 {
   "name": "edge_wear",
   "summary": "A wear mask that sits on convex edges, broken up by grunge. Use it to drive metal showing through paint.",
-  "inputs": {"height": {"node": "curv"}},
-  "nodes": {
-    "curv": {"def": "lib::curvature_sobel::curvature_sobel", "x": 0, "y": 0},
-    "lv": {"def": "sbs::compositing::levels", "x": 200, "y": 0},
-    "soft": {"def": "sbs::compositing::blur", "x": 400, "y": 0},
-    "grunge": {"def": "lib::noise_grunge_map_001::grunge_map_001", "x": 400, "y": 150},
-    "mix": {"def": "sbs::compositing::blend", "x": 600, "y": 0, "params": {"blendingmode": 3}}
+  "inputs": {
+    "height": {
+      "node": "nrm"
+    }
   },
-  "links": [["curv", "lv"], ["lv", "soft"], ["soft", "mix", "source"], ["grunge", "mix", "destination"]],
-  "outputs": {"wear": "mix"},
-  "settings": {"softness": {"node": "soft", "param": "intensity", "default": 2.0}},
-  "notes": "Curvature needs a height input with real edges. Run the result through levels to set how much wears."
+  "nodes": {
+    "nrm": {
+      "def": "lib::height_to_normal_world_units::height_to_normal_world_units_2",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "normal_format": 0
+      }
+    },
+    "curv": {
+      "def": "lib::curvature_sobel::curvature_sobel",
+      "x": 200,
+      "y": 0
+    },
+    "lv": {
+      "def": "sbs::compositing::levels",
+      "x": 400,
+      "y": 0,
+      "params": {
+        "levelinlow": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "levelinhigh": [
+          0.56,
+          0.56,
+          0.56,
+          0.56
+        ]
+      }
+    },
+    "soft": {
+      "def": "sbs::compositing::blur",
+      "x": 600,
+      "y": 0
+    },
+    "grunge": {
+      "def": "lib::noise_grunge_map_001::grunge_map_001",
+      "x": 600,
+      "y": 150
+    },
+    "mix": {
+      "def": "sbs::compositing::blend",
+      "x": 800,
+      "y": 0,
+      "params": {
+        "blendingmode": 3
+      }
+    }
+  },
+  "links": [
+    [
+      "nrm",
+      "curv"
+    ],
+    [
+      "curv",
+      "lv"
+    ],
+    [
+      "lv",
+      "soft"
+    ],
+    [
+      "soft",
+      "mix",
+      "source"
+    ],
+    [
+      "grunge",
+      "mix",
+      "destination"
+    ]
+  ],
+  "outputs": {
+    "wear": "mix"
+  },
+  "settings": {
+    "softness": {
+      "node": "soft",
+      "param": "intensity",
+      "default": 2.0
+    }
+  },
+  "notes": "curvature_sobel reads a normal map, so the recipe makes one from the height first. Levels maps the mid-grey of flat areas to black so only convex edges remain. normal_format 0 gives bright lines on all four edges of a square; 1 flips the top and bottom.",
+  "verified": "2026-12-16 in Designer 16.1.1: applied through the bridge and checked by capture"
 }

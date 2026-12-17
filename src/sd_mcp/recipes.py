@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 DIR = Path(__file__).with_name("recipes")
-KEYS = {"name", "summary", "inputs", "nodes", "links", "outputs", "settings", "notes"}
+KEYS = {"name", "summary", "inputs", "nodes", "links", "outputs", "settings", "notes", "verified"}
 
 
 def names():
