@@ -1,0 +1,149 @@
+{
+  "package": 0,
+  "graph": "my_graph",
+  "viewer": "<viewer node id>",
+  "nodes": {
+    "plate": {
+      "def": "3d_sdf_cube",
+      "set": {
+        "size": [
+          1.2,
+          0.8,
+          0.12
+        ],
+        "rounding": 0.03
+      }
+    },
+    "boss": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 0.3,
+        "radius": 0.3,
+        "center_position": [
+          0,
+          0,
+          0.15
+        ]
+      }
+    },
+    "join": {
+      "def": "3d_sdf_op_union_chamfer",
+      "set": {
+        "radius": 0.06
+      }
+    },
+    "bore": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 1.0,
+        "radius": 0.16
+      }
+    },
+    "hole": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 1.0,
+        "radius": 0.05,
+        "center_position": [
+          0.46,
+          0.28,
+          0
+        ]
+      }
+    },
+    "holes": {
+      "def": "3d_sdf_op_symmetry",
+      "set": {
+        "mirror_axis": [
+          1,
+          1,
+          0
+        ]
+      }
+    },
+    "drill": {
+      "def": "3d_sdf_op_subtraction"
+    },
+    "housing": {
+      "def": "3d_sdf_op_subtraction"
+    },
+    "bolt": {
+      "def": "3d_sdf_hexagonal_prism",
+      "set": {
+        "height": 0.05,
+        "radius": 0.075,
+        "center_position": [
+          0.46,
+          0.28,
+          0.085
+        ]
+      }
+    },
+    "bolts": {
+      "def": "3d_sdf_op_symmetry",
+      "set": {
+        "mirror_axis": [
+          1,
+          1,
+          0
+        ]
+      }
+    },
+    "final": {
+      "def": "3d_sdf_op_union"
+    }
+  },
+  "links": [
+    [
+      "plate",
+      "join",
+      "sdf_1"
+    ],
+    [
+      "boss",
+      "join",
+      "sdf_2"
+    ],
+    [
+      "hole",
+      "holes",
+      "sdf"
+    ],
+    [
+      "join",
+      "drill",
+      "sdf_1"
+    ],
+    [
+      "holes",
+      "drill",
+      "sdf_2"
+    ],
+    [
+      "drill",
+      "housing",
+      "sdf_1"
+    ],
+    [
+      "bore",
+      "housing",
+      "sdf_2"
+    ],
+    [
+      "bolt",
+      "bolts",
+      "sdf"
+    ],
+    [
+      "housing",
+      "final",
+      "sdf_1"
+    ],
+    [
+      "bolts",
+      "final",
+      "sdf_2"
+    ]
+  ],
+  "output": "final"
+}

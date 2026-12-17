@@ -131,6 +131,33 @@ class NodeTypes(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.h._new_library_node(None, "lib::../../evil::x")
 
+    def test_graph_instance_uses_the_other_graph_and_refuses_itself(self):
+        class G:
+            def __init__(self, name):
+                self.name, self.made = name, None
+
+            def getIdentifier(self):
+                return self.name
+
+            def newInstanceNode(self, other):
+                self.made = other
+                return type("N", (), {"setPosition": lambda s, p: None,
+                                      "getIdentifier": lambda s: "7"})()
+
+        outer, inner = G("outer"), G("inner")
+        h = self.h
+        old_find, old_sd = h._find_graph, h.sd
+        h._find_graph = lambda pkg, name: (None, {"outer": outer, "inner": inner}[name or "outer"])
+        h.sd = type("S", (), {"api": type("A", (), {"sdbasetypes": type(
+            "B", (), {"float2": staticmethod(lambda x, y: (x, y))})})})
+        try:
+            self.assertEqual(h.new_node("graph::inner", graph="outer"), {"node": "7"})
+            self.assertIs(outer.made, inner)
+            with self.assertRaises(ValueError):
+                h.new_node("graph::outer", graph="outer")
+        finally:
+            h._find_graph, h.sd = old_find, old_sd
+
     def test_no_library_means_empty_not_an_error(self):
         os.environ["SD_MCP_LIBRARY_DIR"] = os.path.join(self.dir, "missing")
         self.h._LIBRARY_CACHE.update(stamp=None, entries=[])

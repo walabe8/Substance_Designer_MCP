@@ -1,0 +1,193 @@
+{
+  "package": 0,
+  "graph": "my_graph",
+  "viewer": "<viewer node id>",
+  "nodes": {
+    "core": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 0.31,
+        "radius": 0.085,
+        "center_position": [
+          0,
+          0,
+          0.31
+        ]
+      }
+    },
+    "thread": {
+      "def": "3d_sdf_helix",
+      "set": {
+        "major_radius": 0.1,
+        "minor_radius": 0.035,
+        "height": 0.15,
+        "windings": 6,
+        "center_position": [
+          0,
+          0,
+          0.31
+        ]
+      }
+    },
+    "shaft": {
+      "def": "3d_sdf_op_union_smooth",
+      "set": {
+        "smoothness": 0.03
+      }
+    },
+    "hex": {
+      "def": "3d_sdf_hexagonal_prism",
+      "set": {
+        "height": 0.06,
+        "radius": 0.17,
+        "center_position": [
+          0,
+          0,
+          0.68
+        ]
+      }
+    },
+    "cone": {
+      "def": "3d_sdf_capped_cone",
+      "set": {
+        "r1": 0.25,
+        "r2": 0.14,
+        "height": 0.06,
+        "center_position": [
+          0,
+          0,
+          0.68
+        ]
+      }
+    },
+    "head": {
+      "def": "3d_sdf_op_intersection"
+    },
+    "bolt": {
+      "def": "3d_sdf_op_union_chamfer",
+      "set": {
+        "radius": 0.02
+      }
+    },
+    "washer": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 0.02,
+        "radius": 0.24,
+        "center_position": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    },
+    "all": {
+      "def": "3d_sdf_op_union"
+    },
+    "col": {
+      "def": "set_color",
+      "set": {
+        "basecolor": [
+          0.7,
+          0.7,
+          0.72
+        ]
+      }
+    },
+    "met": {
+      "def": "set_metalness",
+      "set": {
+        "metalness": 1.0
+      }
+    },
+    "rough": {
+      "def": "set_roughness",
+      "set": {
+        "roughness": 0.35
+      }
+    },
+    "clip": {
+      "def": "3d_sdf_cylinder",
+      "set": {
+        "height": 0.29,
+        "radius": 0.2,
+        "center_position": [
+          0,
+          0,
+          0.31
+        ]
+      }
+    },
+    "cut": {
+      "def": "3d_sdf_op_intersection"
+    }
+  },
+  "links": [
+    [
+      "core",
+      "shaft",
+      "sdf_1"
+    ],
+    [
+      "hex",
+      "head",
+      "sdf_1"
+    ],
+    [
+      "cone",
+      "head",
+      "sdf_2"
+    ],
+    [
+      "shaft",
+      "bolt",
+      "sdf_1"
+    ],
+    [
+      "head",
+      "bolt",
+      "sdf_2"
+    ],
+    [
+      "bolt",
+      "all",
+      "sdf_1"
+    ],
+    [
+      "washer",
+      "all",
+      "sdf_2"
+    ],
+    [
+      "all",
+      "col",
+      "scene"
+    ],
+    [
+      "col",
+      "met",
+      "scene"
+    ],
+    [
+      "met",
+      "rough",
+      "scene"
+    ],
+    [
+      "thread",
+      "cut",
+      "sdf_1"
+    ],
+    [
+      "clip",
+      "cut",
+      "sdf_2"
+    ],
+    [
+      "cut",
+      "shaft",
+      "sdf_2"
+    ]
+  ],
+  "output": "rough"
+}

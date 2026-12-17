@@ -1,0 +1,79 @@
+{
+  "name": "radial_spokes",
+  "summary": "Hard-edged spokes around the centre (teeth, fans, sunbursts), made by bending vertical stripes into a circle.",
+  "nodes": {
+    "stripes": {
+      "def": "lib::pattern_stripes::stripes",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "Width": 0.5,
+        "Softness": 0.0,
+        "Shift": 0
+      }
+    },
+    "turn": {
+      "def": "sbs::compositing::transformation",
+      "x": 200,
+      "y": 0,
+      "params": {
+        "matrix22": [
+          0.0,
+          1.0,
+          -1.0,
+          0.0
+        ]
+      }
+    },
+    "polar": {
+      "def": "lib::cartesian_polar_transformation::cartesian_to_polar_grayscale",
+      "x": 400,
+      "y": 0
+    },
+    "sharp": {
+      "def": "sbs::compositing::levels",
+      "x": 600,
+      "y": 0,
+      "params": {
+        "levelinlow": [
+          0.45,
+          0.45,
+          0.45,
+          0.45
+        ],
+        "levelinhigh": [
+          0.55,
+          0.55,
+          0.55,
+          0.55
+        ]
+      }
+    }
+  },
+  "links": [
+    [
+      "stripes",
+      "turn"
+    ],
+    [
+      "turn",
+      "polar"
+    ],
+    [
+      "polar",
+      "sharp"
+    ]
+  ],
+  "outputs": {
+    "spokes": "sharp"
+  },
+  "settings": {
+    "spokes": {
+      "node": "stripes",
+      "param": "Stripes",
+      "default": 16
+    }
+  },
+  "notes": "Shift 0 keeps the stripes straight; the polar node maps the horizontal axis to angle, hence the 90 degree turn. Do not set the Align enum.",
+  "verified": "2026-12-16 in Designer 16.1.1: applied through the bridge and checked by capture"
+}
