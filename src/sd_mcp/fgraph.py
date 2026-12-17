@@ -93,6 +93,16 @@ class Builder:
     def vec3(self, v2, z):
         return self._add("vector3", {"componentsin": v2, "componentslast": z})
 
+    def sample(self, pos):
+        """Luminance (float) of the Pixel processor's input image at pos (float2).
+
+        Its `__constant__` is a float2 (reads back as "x: 0, y: 0"), not an input index:
+        setting an int there stalled Designer, so it is left at its default."""
+        return self._add("samplelum", {"pos": pos})
+
+    def cos(self, a): return self._add("cos", {"a": a})
+    def sin(self, a): return self._add("sin", {"a": a})
+
     def gray_rgba(self, v):
         """Grey float4 with alpha 1 from a float (the Pixel processor needs a float4)."""
         v2 = self.vec2(v, v)
@@ -146,6 +156,18 @@ def smooth_union(b, a, c, k):
 def height_from_distance(b, d, scale=4.0):
     """Grey 0..1 with 0.5 on the edge, rising inside: clamp(0.5 - d * scale)."""
     return b.gray_rgba(b.clamp01(b.sub(b.f(0.5), b.mulscalar(d, b.f(scale)))))
+
+
+def iterated_warp(b, steps=8, strength=0.03, turns=2.0):
+    """Feedback map: p -> p + strength * (cos a, sin a) with a = 2 pi * turns * sample(p).
+
+    Returns the final position (float2). Each pass reads the input image at the moved point,
+    so the image bends the positions that read it (a dynamical-system look)."""
+    p = b.pos()
+    for _ in range(steps):
+        a = b.mul(b.sample(p), b.f(6.2831853 * turns))
+        p = b.add(p, b.mul(b.vec2(b.cos(a), b.sin(a)), b.vec2(b.f(strength), b.f(strength))))
+    return p
 
 
 # 3D signed distance shapes, for a ray that starts at (u, v, 0) and travels along +z.

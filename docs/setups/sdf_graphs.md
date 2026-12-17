@@ -94,6 +94,21 @@ its contract, so the march is unrolled. Worth reading Designer's function-node d
 Edges of the silhouette are rough with 12 steps; more steps or a smaller eps help
 but multiply the node count. It is a one-view depth map, not a 3D model.
 
+## Iterated warp swirl (item 15, study)
+
+`examples/iterated_swirl_study.sbs` (graph `iterated_swirl`; the same file also holds the
+raymarch graph): Perlin noise into a Pixel processor that reads the noise 6 times at moving
+positions: `p -> p + 0.04 * (cos a, sin a)`, `a = 4 pi * noise(p)`; the final
+sample goes through levels (0.2-0.75) and a 5-stop blue/orange/cream gradient map.
+It is one Pixel processor with about 80 function nodes (`fgraph.iterated_warp`), not six
+Warp nodes. Result: marbled eddies, a feedback look; mid tones dominate. Tiling across
+the edge was not checked.
+
+Hazard found: `samplelum`'s `__constant__` is a float2 (reads "x: 0, y: 0"), not an input
+index. Setting an int on it stalled the bridge for over a minute (a type mismatch on a
+function node constant); leave it at the default. Same family as the enum hazards: set
+only the type a node's constant really has (read it first).
+
 ## Limits and open questions
 
 - Unproven: whether the 3D viewer node takes a function graph that I can fill the same

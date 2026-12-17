@@ -44,6 +44,15 @@ class PlanTests(unittest.TestCase):
                 self.assertIn(src, ids)
         compile(fgraph.code(plan, 0, "g", "1"), "<fgraph>", "exec")
 
+    def test_iterated_warp_samples_without_constant(self):
+        b = fgraph.Builder()
+        out = b.sample(fgraph.iterated_warp(b, steps=4))
+        plan = b.plan(b.gray_rgba(out))
+        samples = [n for n in plan["nodes"] if n["def"] == "samplelum"]
+        self.assertEqual(len(samples), 5)
+        # a samplelum constant is a float2; an int there stalled Designer
+        self.assertTrue(all(n["const"] is None for n in samples))
+
     def test_code_compiles_and_embeds_plan(self):
         b = fgraph.Builder()
         plan = b.plan(fgraph.height_from_distance(b, fgraph.circle(b, (0.5, 0.5), 0.3)))
