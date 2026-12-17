@@ -1,0 +1,17 @@
+{
+  "name": "bevel_ao",
+  "summary": "Soften the edges of a height map, then add ambient occlusion and a normal map from the result.",
+  "inputs": {"height": {"node": "bevel"}},
+  "nodes": {
+    "bevel": {"def": "lib::bevel::bevel", "x": 0, "y": 0},
+    "ao": {"def": "lib::hbao_2::hbao", "x": 200, "y": 0, "params": {"use_world_units": true}},
+    "normal": {"def": "lib::height_to_normal_world_units::height_to_normal_world_units_2", "x": 200, "y": 150}
+  },
+  "links": [["bevel", "ao"], ["bevel", "normal"]],
+  "outputs": {"height": "bevel", "ambient_occlusion": "ao", "normal": "normal"},
+  "settings": {
+    "surface_size_cm": {"node": "normal", "param": "surface_size", "default": 100.0},
+    "height_depth_cm": {"node": "normal", "param": "height_depth", "default": 2.0}
+  },
+  "notes": "Keep the whole chain in grayscale. The normal node's format is left at its default."
+}

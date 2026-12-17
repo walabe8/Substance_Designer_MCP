@@ -98,6 +98,36 @@ def bridge_rotate_token(args):
     print("Token rotated. Clients re-read it from the session file on each call.")
 
 
+def recipe_cmd(args):
+    import json
+    from . import recipes
+    if args.sub == "list":
+        for n in recipes.names():
+            print("%-18s %s" % (n, recipes.load(n)["summary"]))
+        return
+    r = recipes.load(args.name)
+    if args.sub == "show":
+        print(json.dumps(r, indent=2))
+        return
+    inputs = dict(kv.split("=", 1) for kv in args.input or [])
+    settings = {}
+    for kv in args.set or []:
+        k, v = kv.split("=", 1)
+        settings[k] = json.loads(v)
+    if args.sub == "plan":
+        for op, a in recipes.plan(r, inputs, settings):
+            print(op, json.dumps(a))
+        return
+    where = {}
+    if args.package is not None:
+        where["package"] = int(args.package) if args.package.isdigit() else args.package
+    if args.graph:
+        where["graph"] = args.graph
+    out = recipes.apply(r, lambda op, a: client.call(op, a, session=args.session, timeout_s=60, wait_s=30),
+                        inputs, settings, args.x, args.y, **where)
+    print(json.dumps(out, indent=2))
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
@@ -128,6 +158,22 @@ def main(argv=None):
     ro.add_argument("--writable", dest="read_only", action="store_false")
     st.add_argument("--allowed-ops", help="comma-separated op names, or 'all'")
     st.set_defaults(fn=security_set)
+    rc = sub.add_parser("recipe", help="small reusable node groups: list, show, plan, apply")
+    rs = rc.add_subparsers(dest="sub", required=True)
+    rs.add_parser("list")
+    for verb in ("show", "plan", "apply"):
+        v = rs.add_parser(verb)
+        v.add_argument("name")
+        if verb != "show":
+            v.add_argument("--input", action="append", help="NAME=node_id for a recipe input")
+            v.add_argument("--set", action="append", help="NAME=value for a recipe setting (JSON value)")
+        if verb == "apply":
+            v.add_argument("--package")
+            v.add_argument("--graph")
+            v.add_argument("--session")
+            v.add_argument("--x", type=float, default=0)
+            v.add_argument("--y", type=float, default=0)
+    rc.set_defaults(fn=recipe_cmd)
     args = p.parse_args(argv)
     args.fn(args)
 
