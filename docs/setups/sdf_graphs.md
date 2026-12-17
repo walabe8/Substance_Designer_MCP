@@ -116,9 +116,17 @@ other two study graphs): per pixel, `z -> z^2 + c` with c = (-0.8, 0.156), 20 un
 iterations (`fgraph.julia_trap`, 261 function nodes), keeping the smallest |z| seen
 (an orbit trap), then a 5-stop violet/orange/cream gradient map. It renders the
 familiar branching Julia shape with a soft glow. This is a dynamical system, not a
-reaction-diffusion run; `lib::reaction_diffusion` exists but was not tried (it is an
-iterative feedback node, so expect it to be slow). No inputs, so it is a pure formula:
+reaction-diffusion run. No inputs, so it is a pure formula:
 change `c`, `view` or `iters` and call `install()` again.
+
+### Reaction diffusion node (study, tried 2026-12-17)
+
+`lib::reaction_diffusion::reaction_diffusion` ("Reaction diffusion fast", a Filter) takes
+one grayscale input and has only `radius` and `contrast`. Fed with Perlin noise at 256 px
+it gave a black and white Turing-style labyrinth in about 1 s per capture (not slow).
+`radius` 3 gives fine worms, 8 gives thicker ones; a 2x2 tiled capture showed no seam.
+It is an approximation of the process, not a solver with feed/kill rates, so it suits
+a pattern source, not a simulation. Checked in a scratch graph only, not saved.
 
 ## Limits and open questions
 
