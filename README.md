@@ -59,6 +59,7 @@ Study pieces built through this tool, in [`examples/`](examples/). Treat them as
 | `stylised_stone_slab_v2.sbs` | Painterly stone slabs |
 | `metal_panel_v2.sbs` | Hard-surface metal panel with edge wear |
 | `gear_plate_fdm.sbs` | A gear plate whose height is stepped into print layers |
+| `sdf_flange_housing.sbs` | Study: a hard-surface flanged housing built from Designer's SDF function nodes and shown in the 3D viewer (`src/sd_mcp/sdf.py`) |
 | `sdf_shapes.sbs`, `sdf_raymarch_study.sbs`, `iterated_swirl_study.sbs`, `julia_orbit_trap_study.sbs` | Studies: equations in a Pixel processor's function graph (2D distance shapes, a raymarched sphere and box, an iterated-warp swirl, a Julia set; notes on the built-in reaction-diffusion filter); see [`docs/setups/sdf_graphs.md`](docs/setups/sdf_graphs.md) and `src/sd_mcp/fgraph.py` |
 
 Each picture is a contact sheet the tool made of the material's outputs

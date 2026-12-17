@@ -47,7 +47,40 @@ graph, which fits the advice that it is easier than a full material.
 If they cannot, the fallback is 2D: `Shape` + `Distance` for fields, blends
 for union and subtract, then `height_extrude` for a lit 3D view.
 
+## Hard-surface models with the library SDF nodes (study)
+
+Designer's own `3d_functions` package holds about 40 SDF function nodes:
+primitives (cube, sphere, cylinder, capsule, hexagonal prism, torus, cone,
+pyramid, helix...), operators (union, subtraction, intersection, with smooth,
+chamfer and stairs variants, shell, rounding, symmetry, repeat mirror) and
+transforms (offset, rotate, scale, twist, bend, elongate, repeat). The 3D
+viewer renders them natively, so this is the cheaper route than the unrolled
+Pixel processor raymarcher in `sdf_raymarch_study.sbs`.
+
+`src/sd_mcp/sdf.py` builds such a graph from a short spec and runs it through
+the `python` op. Example: `examples/sdf_flange_housing.sbs` (spec in
+`examples/sdf_flange_housing_spec.json`), a flanged bearing housing: a rounded
+plate and a boss joined with a chamfer union, a centre bore and four bolt
+holes subtracted, four hex bolt heads added. Mirroring one hole with the
+symmetry node (`mirror_axis` [1,1,0]) gives all four. Build plus render takes
+about a second.
+
+![Flanged housing rendered by the 3D viewer](../images/sdf_flange_housing.png)
+
+Lessons:
+
+- **Constants are nodes.** A function node's inputs are connectors, not
+  parameters. Setting an input value with `setInputPropertyValueFromId` hung
+  Designer for over 200 seconds. Wire a `const_float1` / `const_float3` /
+  `const_int3` node in instead (instant); `sdf.py` does this.
+- Library function nodes live in subfolders of `3d_functions.sbs`; list them
+  with `getChildrenResources(True)`.
+- The viewer's up axis is Z, and cylinders stand along Z.
+- Every node has a `p_input` for its position; leaving it unconnected uses the
+  scene position, so shapes only need a shared offset node when they move
+  together.
+
 ## Not covered
 
-I have not read the 3D viewer's inputs in detail, the Shape splatter v2 SDF
+I have not read the 3D viewer's camera and material inputs in detail, the Shape splatter v2 SDF
 interface, or any artist's SDF graphs.
