@@ -109,6 +109,17 @@ index. Setting an int on it stalled the bridge for over a minute (a type mismatc
 function node constant); leave it at the default. Same family as the enum hazards: set
 only the type a node's constant really has (read it first).
 
+## Julia set orbit trap (item 21, study)
+
+`examples/julia_orbit_trap_study.sbs` (graph `julia_study`; the file also carries the
+other two study graphs): per pixel, `z -> z^2 + c` with c = (-0.8, 0.156), 20 unrolled
+iterations (`fgraph.julia_trap`, 261 function nodes), keeping the smallest |z| seen
+(an orbit trap), then a 5-stop violet/orange/cream gradient map. It renders the
+familiar branching Julia shape with a soft glow. This is a dynamical system, not a
+reaction-diffusion run; `lib::reaction_diffusion` exists but was not tried (it is an
+iterative feedback node, so expect it to be slow). No inputs, so it is a pure formula:
+change `c`, `view` or `iters` and call `install()` again.
+
 ## Limits and open questions
 
 - Unproven: whether the 3D viewer node takes a function graph that I can fill the same

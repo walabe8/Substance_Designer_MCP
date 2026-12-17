@@ -170,6 +170,22 @@ def iterated_warp(b, steps=8, strength=0.03, turns=2.0):
     return p
 
 
+def julia_trap(b, c=(-0.8, 0.156), iters=20, view=3.0, gain=1.5):
+    """Julia set orbit trap: iterate z -> z^2 + c from z0 = view * (pos - 0.5) and keep the
+    smallest |z| seen. Returns a float in 0..1 (bright where an orbit passes near the origin).
+    Unrolled (no `while`), about 17 function nodes per iteration."""
+    z0 = b.mul(b.sub(b.pos(), b.f2(0.5, 0.5)), b.f2(view, view))
+    x, y = b.comp(z0, 0), b.comp(z0, 1)
+    cx, cy = b.f(c[0]), b.f(c[1])
+    trap = b.add(b.mul(x, x), b.mul(y, y))
+    for _ in range(iters):
+        nx = b.add(b.sub(b.mul(x, x), b.mul(y, y)), cx)
+        ny = b.add(b.mul(b.mul(x, y), b.f(2.0)), cy)
+        x, y = nx, ny
+        trap = b.minimum(trap, b.add(b.mul(x, x), b.mul(y, y)))
+    return b.sub(b.f(1.0), b.clamp01(b.mul(b.sqrt(trap), b.f(gain))))
+
+
 # 3D signed distance shapes, for a ray that starts at (u, v, 0) and travels along +z.
 # `p` is a float3 node; build it with point3().
 

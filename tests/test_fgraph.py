@@ -53,6 +53,12 @@ class PlanTests(unittest.TestCase):
         # a samplelum constant is a float2; an int there stalled Designer
         self.assertTrue(all(n["const"] is None for n in samples))
 
+    def test_julia_trap_plan(self):
+        b = fgraph.Builder()
+        plan = b.plan(b.gray_rgba(fgraph.julia_trap(b, iters=5)))
+        self.assertEqual(len([n for n in plan["nodes"] if n["def"] == "min"]), 5 + 1)  # one per iteration + clamp01
+        compile(fgraph.code(plan, 0, "g", "1"), "<fgraph>", "exec")
+
     def test_code_compiles_and_embeds_plan(self):
         b = fgraph.Builder()
         plan = b.plan(fgraph.height_from_distance(b, fgraph.circle(b, (0.5, 0.5), 0.3)))
