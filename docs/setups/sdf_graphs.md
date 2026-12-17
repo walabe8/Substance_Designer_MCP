@@ -94,8 +94,10 @@ What did not work, so the next attempt can skip it:
 
 - `3d_sdf_op_shell` on the body followed by a box subtraction left a stray
   lid-shaped piece. Cavity subtraction is the reliable way to hollow a box.
-- A row of vent slots made with `3d_sdf_op_repeat_mirror` did not appear where
-  I expected; I did not work out its origin and spacing rules.
+- A row of vent slots made with `3d_sdf_op_repeat_mirror` did not show in the
+  render. A later test of the node on spheres shows how it works (below), so
+  the slots were probably cut but sat on the far wall or off the viewer's
+  fixed camera; I did not re-check the enclosure.
 - Standoffs placed with a cylinder `height` and `center_position` stuck out
   below the base in one attempt; moving them up fixed it, but I did not pin
   down the size convention. The bolt study below shows the cylinder `height` is a half-height.
@@ -120,6 +122,15 @@ plus or minus height). The same likely holds for other primitives'
 tray base. I checked only the cylinder directly. Another surprise: the helix
 `height` is also not a clipped length, so the thread ran well past the
 intended shaft until I intersected it with a cylinder.
+
+### `repeat_mirror` isolated
+
+Tested on small spheres: `amount_pos` [N,0,0] gives N extra copies in the
+positive direction (N+1 in all, counting the original), `amount_neg` adds
+copies the other way, `spacing` is the distance between copies, and putting
+numbers in two axes ([1,1,0] both ways) makes a grid. The viewer's camera does
+not move to follow the model, so copies far from the origin can sit outside the
+picture.
 
 ## Not covered
 
