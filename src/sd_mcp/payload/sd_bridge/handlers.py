@@ -87,7 +87,32 @@ def _props(obj, category):
     return [props.getItem(i) for i in range(n)]
 
 
-def _node_summary(node):
+def _readable_type(type_name):
+    """Whether a property of this sd type is safe to read as a plain value.
+    Arrays and structs are skipped: reading an empty array and taking its first
+    item hangs Designer, and gradients are set with sd_set_gradient anyway."""
+    return not any(word in type_name for word in ("Array", "Struct", "Texture", "Resource", "Node"))
+
+
+def _node_params(node):
+    """{parameter id: value} for the readable input parameters of a node."""
+    cat = sd.api.sdproperty.SDPropertyCategory
+    values = {}
+    for prop in _props(node, cat.Input):
+        type_name = type(_call(prop, "getType")).__name__
+        if not _readable_type(type_name):
+            continue
+        conns = _call(node, "getPropertyConnections", prop)
+        if conns is not None and (_call(conns, "getSize", default=0) or 0) > 0:
+            continue  # driven by a connection, so there is no own value to show
+        try:
+            values[prop.getId()] = _plain(_call(node, "getPropertyValue", prop))
+        except Exception:
+            continue
+    return values
+
+
+def _node_summary(node, params=False):
     cat = sd.api.sdproperty.SDPropertyCategory
     definition = _call(node, "getDefinition")
     out = {
@@ -109,6 +134,8 @@ def _node_summary(node):
             })
     if inputs:
         out["inputs"] = inputs
+    if params:
+        out["params"] = _node_params(node)
     if out["definition"] == "sbs::compositing::output":
         ann = cat.Annotation
         info = {}
@@ -156,7 +183,7 @@ def _page(count, offset, limit):
     return start, stop, (stop if stop < count else None)
 
 
-def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False):
+def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=False, params=False):
     out = {
         "id": _call(graph, "getIdentifier"),
         "class": type(graph).__name__,
@@ -173,7 +200,7 @@ def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=Fals
         out["definitions"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
     if include_nodes and count:
         start, stop, nxt = _page(count, node_offset, node_limit)
-        out["nodes"] = [_node_summary(nodes.getItem(i)) for i in range(start, stop)]
+        out["nodes"] = [_node_summary(nodes.getItem(i), params) for i in range(start, stop)]
         out["node_offset"] = start
         out["truncated"] = nxt is not None
         if nxt is not None:
@@ -181,13 +208,14 @@ def _graph_summary(graph, include_nodes, node_limit, node_offset=0, summary=Fals
     return out
 
 
-def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None):
+def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, package=None, graph=None, params=False):
     """List user packages and their graphs. Ask for nodes only when needed.
 
     Large graphs come in pages: node_limit nodes (at most 1000) starting at
     node_offset; a truncated graph reports next_offset. summary adds a count
     of nodes per definition. package (index or path) and graph (identifier)
-    narrow the answer to one graph, which is the way to page through it."""
+    narrow the answer to one graph, which is the way to page through it.
+    params adds each node's own parameter values (not arrays or gradients)."""
     app = _app()
     if app is None:
         return {"packages": [], "note": "not running inside Designer"}
@@ -212,7 +240,7 @@ def inspect(include_nodes=False, node_limit=200, node_offset=0, summary=False, p
             if hasattr(res, "getNodes"):
                 if graph is not None and _call(res, "getIdentifier") != graph:
                     continue
-                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary))
+                entry["graphs"].append(_graph_summary(res, include_nodes, node_limit, node_offset, summary, params))
         result.append(entry)
     if graph is not None and not any(e["graphs"] for e in result):
         raise NotFound("no graph %r in the selected packages" % graph)
@@ -296,6 +324,22 @@ def _find_node(g, node):
     return n
 
 
+def _vector_values(suffix, value):
+    """Components for a vector or colour type, as the right Python type.
+    Only Int vectors (Int2, Int3...) are whole numbers; Float vectors and
+    colours (ColorRGBA, ColorRGB) are floats, so 0.898 stays 0.898."""
+    conv = int if suffix.startswith("Int") else float
+    return [conv(x) for x in value]
+
+
+def _enum_ids(prop):
+    """Names of an enum property's choices, in Designer's order."""
+    try:
+        return [str(e.getId()) for e in prop.getType().getEnumerators()]
+    except Exception:
+        return []
+
+
 def _make_value(prop, value):
     """Build an SDValue of the right type for prop from plain JSON data."""
     type_name = type(prop.getType()).__name__          # e.g. SDTypeFloat2
@@ -303,18 +347,22 @@ def _make_value(prop, value):
     mod = getattr(sd.api, "sdvalue" + suffix.lower())
     cls = getattr(mod, "SDValue" + suffix)
     if suffix == "Enum":
-        type_id = prop.getType().getId()
+        # SDValueEnum.sFromValue / sFromValueId can block Designer for minutes.
+        # An int value is accepted for an enum property and takes no time.
         if isinstance(value, str) and not value.lstrip("-").isdigit():
-            return cls.sFromValueId(type_id, value)
-        return cls.sFromValue(type_id, int(value))
+            raise ValueError("enum property %r takes a number, not %r; choices in order: %s"
+                             % (prop.getId(), value, ", ".join(_enum_ids(prop))))
+        n_choices = len(_enum_ids(prop))
+        if n_choices and not 0 <= int(value) <= n_choices:
+            raise ValueError("enum property %r has %d choices; %s is out of range" % (prop.getId(), n_choices, value))
+        return sd.api.sdvalueint.SDValueInt.sNew(int(value))
     if suffix in ("Float", "Int", "Bool", "String"):
         conv = {"Float": float, "Int": int, "Bool": bool, "String": str}[suffix]
         return cls.sNew(conv(value))
     base = getattr(sd.api.sdbasetypes, suffix.lower(), None) or getattr(sd.api.sdbasetypes, suffix, None)
     if base is None:
         raise ValueError("unsupported property type %s" % type_name)
-    conv = float if suffix.startswith("Float") else int
-    return cls.sNew(base(*[conv(x) for x in value]))
+    return cls.sNew(base(*_vector_values(suffix, value)))
 
 
 def new_package(identifier=None):
@@ -349,10 +397,15 @@ def _check_definition(definition, known_ids):
 def new_node(definition, package=None, graph=None, x=0, y=0):
     """Add a node. definition is an atomic id such as 'sbs::compositing::blend'
     or a library id such as 'lib::noise_perlin_noise::perlin_noise'; find ids
-    with node_types."""
+    with node_types. 'graph::<identifier>' instances another graph of the same
+    package."""
     _, g = _find_graph(package, graph)
     if definition.startswith("lib::"):
         n = _new_library_node(g, definition)
+    elif definition.startswith("graph::"):
+        if definition[7:] == g.getIdentifier():
+            raise ValueError("a graph cannot instance itself")
+        n = g.newInstanceNode(_find_graph(package, definition[7:])[1])
     else:
         defs = g.getNodeDefinitions()
         _check_definition(definition, [defs.getItem(i).getId() for i in range(defs.getSize())])
@@ -397,10 +450,27 @@ def connect(from_node, to_node, from_output=None, to_input=None, package=None, g
     return {"from": [str(from_node), from_output], "to": [str(to_node), to_input]}
 
 
-def set_param(id, value, node=None, category="input", package=None, graph=None):
+INHERITANCE = {"input": "RelativeToInput", "parent": "RelativeToParent", "absolute": "Absolute"}
+
+
+def _inheritance(relative_to):
+    """The SDPropertyInheritanceMethod name for 'input', 'parent' or 'absolute'."""
+    try:
+        return INHERITANCE[str(relative_to).lower()]
+    except KeyError:
+        raise ValueError("relative_to must be one of: input, parent, absolute")
+
+
+def set_param(id, value, node=None, category="input", package=None, graph=None, relative_to=None):
     """Set a property. node=None sets a graph parameter such as $randomseed.
 
-    category is 'input' (default) or 'annotation' (label, identifier, usages...)."""
+    category is 'input' (default) or 'annotation' (label, identifier, usages...).
+    relative_to ('input', 'parent' or 'absolute') also sets how a node's size or
+    format value is inherited; use 'absolute' with $outputsize (log2 values,
+    [4, 4] is 16x16) to stop a cheap node following the graph's big size."""
+    method = _inheritance(relative_to) if relative_to is not None else None
+    if method and node is None:
+        raise ValueError("relative_to applies to a node's property; pass node")
     cat = sd.api.sdproperty.SDPropertyCategory
     _, g = _find_graph(package, graph)
     target = g if node is None else _find_node(g, node)
@@ -408,8 +478,132 @@ def set_param(id, value, node=None, category="input", package=None, graph=None):
     prop = target.getPropertyFromId(id, c)
     if prop is None:
         raise ValueError("no %s property %r" % (category, id))
+    if method:
+        # method first: Designer rewrites the value when the method changes, so set the value after
+        target.setPropertyInheritanceMethod(prop, getattr(sd.api.sdproperty.SDPropertyInheritanceMethod, method))
     target.setPropertyValue(prop, _make_value(prop, value))
-    return {"id": id, "value": _plain(target.getPropertyValue(prop))}
+    out = {"id": id, "value": _plain(target.getPropertyValue(prop))}
+    if method:
+        out["relative_to"] = str(relative_to).lower()
+    return out
+
+
+def _normalize_stops(stops):
+    """Check gradient stops. Each stop is [position, colour] or
+    [position, colour, midpoint]; colour is one number (grey) or 3 or 4
+    numbers (r, g, b[, a]) from 0 to 1. Returns [(position, (r, g, b, a), midpoint)]
+    sorted by position."""
+    if not isinstance(stops, (list, tuple)) or len(stops) < 2:
+        raise ValueError("stops must be a list of at least two [position, colour] pairs")
+    out = []
+    for k, stop in enumerate(stops):
+        if not isinstance(stop, (list, tuple)) or len(stop) not in (2, 3):
+            raise ValueError("stop %d must be [position, colour] or [position, colour, midpoint]" % k)
+        try:
+            pos = float(stop[0])
+            mid = float(stop[2]) if len(stop) == 3 else 0.5
+            col = stop[1]
+            col = [float(c) for c in col] if isinstance(col, (list, tuple)) else [float(col)]
+        except (TypeError, ValueError):
+            raise ValueError("stop %d has a non-numeric value" % k)
+        if not 0.0 <= pos <= 1.0:
+            raise ValueError("stop %d: position %s is outside 0 to 1" % (k, pos))
+        if not 0.0 <= mid <= 1.0:
+            raise ValueError("stop %d: midpoint %s is outside 0 to 1" % (k, mid))
+        if len(col) == 1:
+            col = [col[0]] * 3 + [1.0]
+        elif len(col) == 3:
+            col = col + [1.0]
+        elif len(col) != 4:
+            raise ValueError("stop %d: colour must be 1, 3 or 4 numbers" % k)
+        out.append((pos, tuple(col), mid))
+    return sorted(out, key=lambda s: s[0])
+
+
+def set_gradient(node, stops, id="gradientrgba", package=None, graph=None):
+    """Set the colour stops of a Gradient map node (or any gradient property).
+
+    stops is a list of [position, colour] pairs, position 0 to 1 and colour a
+    grey number or [r, g, b] or [r, g, b, a] from 0 to 1, for example
+    [[0, [0.1, 0.1, 0.1]], [1, [0.8, 0.75, 0.7]]]. An optional third value is
+    the midpoint. Replaces the existing stops."""
+    parsed = _normalize_stops(stops)
+    _, g = _find_graph(package, graph)
+    n = _find_node(g, node)
+    cat = sd.api.sdproperty.SDPropertyCategory
+    prop = n.getPropertyFromId(id, cat.Input)
+    if prop is None:
+        raise ValueError("no input property %r on node %s" % (id, node))
+    item_type = prop.getType().getItemType()
+    from sd.api.sdbasetypes import ColorRGBA
+    from sd.api.sdvaluearray import SDValueArray
+    from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+    from sd.api.sdvaluefloat import SDValueFloat
+    from sd.api.sdvaluestruct import SDValueStruct
+    arr = SDValueArray.sNew(item_type, 0)
+    for pos, col, mid in parsed:
+        st = SDValueStruct.sNew(item_type)
+        st.setPropertyValueFromId("value", SDValueColorRGBA.sNew(ColorRGBA(*col)))
+        st.setPropertyValueFromId("position", SDValueFloat.sNew(pos))
+        st.setPropertyValueFromId("midpoint", SDValueFloat.sNew(mid))
+        arr.pushBack(st)
+    n.setPropertyValue(prop, arr)
+    return {"node": str(node), "stops": n.getPropertyValue(prop).getSize()}
+
+
+# usage name -> (components, colour space) as Designer's own materials declare them
+USAGE_DEFAULTS = {
+    "baseColor": ("RGBA", "sRGB"), "diffuse": ("RGBA", "sRGB"), "specular": ("RGBA", "sRGB"),
+    "emissive": ("RGBA", "sRGB"), "normal": ("RGBA", "linear"), "roughness": ("RGBA", "linear"),
+    "metallic": ("RGBA", "linear"), "height": ("RGBA", "linear"), "ambientOcclusion": ("RGBA", "linear"),
+    "opacity": ("RGBA", "linear"), "glossiness": ("RGBA", "linear"),
+}
+
+
+def _normalize_usages(usages):
+    """[(name, components, colour space)] from names or {name, components, colorSpace} dicts."""
+    if isinstance(usages, (str, dict)):
+        usages = [usages]
+    out = []
+    for u in usages or []:
+        if isinstance(u, str):
+            u = {"name": u}
+        if not isinstance(u, dict) or not u.get("name"):
+            raise ValueError("each usage needs a name, e.g. 'baseColor'; got %r" % (u,))
+        comp, space = USAGE_DEFAULTS.get(u["name"], ("RGBA", "linear"))
+        out.append((str(u["name"]), str(u.get("components", comp)), str(u.get("colorSpace", space))))
+    return out
+
+
+def set_output(node, identifier=None, label=None, usages=None, package=None, graph=None):
+    """Name an output node and tag what it holds, so exports and sbsars use the right channel.
+
+    identifier and label are optional. usages is a list of names such as
+    ["baseColor"] (or dicts with name, components, colorSpace); an empty list
+    clears them. Known names get the usual components and colour space."""
+    if identifier is None and label is None and usages is None:
+        raise ValueError("pass identifier, label or usages")
+    parsed = _normalize_usages(usages) if usages is not None else None
+    _, g = _find_graph(package, graph)
+    n = _find_node(g, node)
+    if _call(_call(n, "getDefinition"), "getId") != "sbs::compositing::output":
+        raise ValueError("node %s is not an output node" % node)
+    cat = sd.api.sdproperty.SDPropertyCategory
+    from sd.api.sdvaluestring import SDValueString
+    for key, val in (("identifier", identifier), ("label", label)):
+        if val is not None:
+            n.setPropertyValue(n.getPropertyFromId(key, cat.Annotation), SDValueString.sNew(str(val)))
+    if parsed is not None:
+        from sd.api.sdtypeusage import SDTypeUsage
+        from sd.api.sdusage import SDUsage
+        from sd.api.sdvaluearray import SDValueArray
+        from sd.api.sdvalueusage import SDValueUsage
+        arr = SDValueArray.sNew(SDTypeUsage.sNew(), 0)
+        for name, comp, space in parsed:
+            arr.pushBack(SDValueUsage.sNew(SDUsage.sNew(name, comp, space)))
+        n.setPropertyValue(n.getPropertyFromId("usages", cat.Annotation), arr)
+    return {"node": str(node), "identifier": identifier, "label": label,
+            "usages": [u[0] for u in parsed] if parsed is not None else None}
 
 
 def save_package(path, package=None):
@@ -459,8 +653,12 @@ def _first_output(node):
     return outs[0]
 
 
-def _save_texture(g, node, output_id, path):
-    """Save one node's output as a PNG at path. Returns [width, height]."""
+def _save_texture(g, node, output_id, path, compute=True):
+    """Save one node's output as a PNG at path. Returns [width, height].
+
+    compute=False skips the graph compute, for a node that is already an
+    output node of a graph that was just computed (used by the sheet capture,
+    which computes once for all outputs instead of once per output)."""
     out_def = _call(_call(node, "getDefinition"), "getId")
     temp = None
     try:
@@ -471,7 +669,8 @@ def _save_texture(g, node, output_id, path):
             out_id = output_id or _first_output(node).getId()
             node.newPropertyConnectionFromId(out_id, temp, "inputNodeOutput")
             holder = temp
-        g.compute()
+        if compute or temp is not None:
+            g.compute()
         value = holder.getPropertyValue(_first_output(holder))
         tex = value.get() if value is not None else None
         if tex is None:
@@ -484,13 +683,30 @@ def _save_texture(g, node, output_id, path):
             g.deleteNode(temp)
 
 
+def _compose(img, mode, size, tile, QtCore, QtGui):
+    """The image for mode 'single' (fit inside size) or 'tiled' (tile x tile)."""
+    if mode == "single":
+        return img.scaled(size, size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+    cell = max(1, size // tile)
+    small = img.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+    canvas = QtGui.QImage(cell * tile, cell * tile, QtGui.QImage.Format_RGBA8888)
+    canvas.fill(0)
+    painter = QtGui.QPainter(canvas)
+    for ix in range(tile):
+        for iy in range(tile):
+            painter.drawImage(ix * cell, iy * cell, small)
+    painter.end()
+    return canvas
+
+
 def capture(mode="single", node=None, output=None, size=512, tile=3, package=None, graph=None):
     """Render images of the graph as PNG files and return their paths.
 
     mode 'single': one node's output (node required).
     mode 'tiled':  one node's output repeated tile x tile, to check seams.
     mode 'sheet':  every output node of the graph in a labelled contact sheet.
-    size is the longest side of the result in pixels.
+    size is the longest side of the result in pixels (a tiled result is
+    tile times size // tile, so it can be a little smaller).
     """
     QtCore, QtGui = _qt()
     _, g = _find_graph(package, graph)
@@ -501,25 +717,18 @@ def capture(mode="single", node=None, output=None, size=512, tile=3, package=Non
         if node is None:
             raise ValueError("mode %r needs a node id" % mode)
         raw = _new_capture_path("raw")
-        _save_texture(g, _find_node(g, node), output, raw)
-        img = QtGui.QImage(raw)
-        if mode == "single":
-            img = img.scaled(size, size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
-        else:
-            cell = max(1, size // tile)
-            small = img.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
-            canvas = QtGui.QImage(cell * tile, cell * tile, QtGui.QImage.Format_RGBA8888)
-            canvas.fill(0)
-            painter = QtGui.QPainter(canvas)
-            for ix in range(tile):
-                for iy in range(tile):
-                    painter.drawImage(ix * cell, iy * cell, small)
-            painter.end()
-            img = canvas
+        try:
+            _save_texture(g, _find_node(g, node), output, raw)
+            img = QtGui.QImage(raw)
+            if img.isNull():
+                raise RuntimeError("Designer saved a texture that cannot be read back: %s" % raw)
+            img = _compose(img, mode, size, tile, QtCore, QtGui)
+        finally:
+            import os
+            if os.path.exists(raw):
+                os.remove(raw)
         path = _new_capture_path(mode)
         img.save(path)
-        import os
-        os.remove(raw)
         return {"path": path, "width": img.width(), "height": img.height(), "mode": mode, "node": str(node)}
 
     if mode == "sheet":
@@ -537,11 +746,15 @@ def capture(mode="single", node=None, output=None, size=512, tile=3, package=Non
         painter.setPen(QtGui.QColor(230, 230, 230))
         labels = []
         import os
+        g.compute()  # once for every output; each _save_texture below only reads
         for k, n in enumerate(outs):
             raw = _new_capture_path("raw")
             try:
-                _save_texture(g, n, None, raw)
-                small = QtGui.QImage(raw).scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+                _save_texture(g, n, None, raw, compute=False)
+                # drop alpha first: a texture whose alpha is not 1 would otherwise show as the dark
+                # background (a roughness map looked black for that reason)
+                opaque = QtGui.QImage(raw).convertToFormat(QtGui.QImage.Format_RGB32)
+                small = opaque.scaled(cell, cell, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
                 x, y = (k % cols) * cell, (k // cols) * (cell + label_h)
                 painter.drawImage(x, y, small)
             except Exception as e:  # keep going so one bad output does not hide the rest
@@ -596,13 +809,48 @@ def _safe_name(text):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(text)).strip("_") or "output"
 
 
+def _validate_export_args(resolution, bit_depth, file_format):
+    """Check export settings. Returns (resolution, log2, bit_depth, file_format)."""
+    import math
+    try:
+        resolution = int(resolution)
+    except (TypeError, ValueError):
+        raise ValueError("resolution must be a whole number, got %r" % (resolution,))
+    if resolution < 1 or resolution & (resolution - 1) or not 4 <= int(math.log2(resolution)) <= 13:
+        raise ValueError("resolution must be a power of two from 16 to 8192, got %d" % resolution)
+    bit_depth = str(bit_depth).lower()
+    if bit_depth not in BIT_DEPTHS:
+        raise ValueError("bit_depth must be one of %s" % sorted(BIT_DEPTHS))
+    file_format = str(file_format).lower().lstrip(".")
+    if file_format not in FILE_FORMATS:
+        raise ValueError("file_format must be one of %s" % (FILE_FORMATS,))
+    return resolution, int(math.log2(resolution)), bit_depth, file_format
+
+
 def _output_nodes(g):
     nodes = g.getNodes()
     return [n for n in (nodes.getItem(i) for i in range(nodes.getSize()))
             if _call(_call(n, "getDefinition"), "getId") == "sbs::compositing::output"]
 
 
+def _grouped_steps(op):
+    """Decorator for a generator op that edits the graph while it runs (as
+    export_textures does with size and format): everything it does, including
+    the restore, becomes one entry in Edit > Undo. Closing the generator (a
+    cancel) closes the group."""
+    import functools
+
+    def deco(gen_fn):
+        @functools.wraps(gen_fn)
+        def run(*args, **kwargs):
+            with _undo_group("MCP: " + op):
+                return (yield from gen_fn(*args, **kwargs))
+        return run
+    return deco
+
+
 @stepped
+@_grouped_steps("export_textures")
 def export_textures(path, name=None, resolution=1024, bit_depth="16", file_format="png",
                     tile_size_cm=None, height_range_mm=None, normal_convention=None,
                     notes=None, package=None, graph=None):
@@ -614,25 +862,14 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
     are recorded in meta.json as given; they are not computed.
     """
     import json as _json
-    import math
     import os
     import time
 
-    resolution = int(resolution)
-    log2 = int(round(math.log2(resolution)))
-    if 2 ** log2 != resolution or not 4 <= log2 <= 13:
-        raise ValueError("resolution must be a power of two from 16 to 8192")
-    bit_depth = str(bit_depth).lower()
-    if bit_depth not in BIT_DEPTHS:
-        raise ValueError("bit_depth must be one of %s" % sorted(BIT_DEPTHS))
-    file_format = str(file_format).lower().lstrip(".")
-    if file_format not in FILE_FORMATS:
-        raise ValueError("file_format must be one of %s" % (FILE_FORMATS,))
+    resolution, log2, bit_depth, file_format = _validate_export_args(resolution, bit_depth, file_format)
     if os.path.isdir(path) and os.listdir(path):
         raise FileExistsError("refusing to write into non-empty folder %s" % path)
-    os.makedirs(path, exist_ok=True)
-
     pkg, g = _find_graph(package, graph)
+    os.makedirs(path, exist_ok=True)
     name = _safe_name(name or g.getIdentifier())
     cat = sd.api.sdproperty.SDPropertyCategory
     meth = sd.api.sdproperty.SDPropertyInheritanceMethod
@@ -644,7 +881,7 @@ def export_textures(path, name=None, resolution=1024, bit_depth="16", file_forma
         for p in (p_size, p_fmt):
             g.setPropertyInheritanceMethod(p, meth.Absolute)
         g.setPropertyValue(p_size, sd.api.sdvalueint2.SDValueInt2.sNew(sd.api.sdbasetypes.int2(log2, log2)))
-        g.setPropertyValue(p_fmt, sd.api.sdvalueenum.SDValueEnum.sFromValue(p_fmt.getType().getId(), BIT_DEPTHS[bit_depth]))
+        g.setPropertyValue(p_fmt, sd.api.sdvalueint.SDValueInt.sNew(BIT_DEPTHS[bit_depth]))
         yield (0, 1, "computing")
         g.compute()
         ann = cat.Annotation
@@ -1164,11 +1401,13 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
 
     QtCore, QtGui = _qt()
     size = max(64, min(int(size), 2048))
+    temp_candidate = None
     if candidate is None:
         if node is None:
             raise ValueError("give candidate (a path) or node")
         _, g = _find_graph(package, graph)
         candidate = _new_capture_path("cand")
+        temp_candidate = candidate
         _save_texture(g, _find_node(g, node), output, candidate)
 
     ref_full = QtGui.QImage(reference)
@@ -1212,9 +1451,42 @@ def compare(reference, candidate=None, node=None, output=None, size=512, out_dir
     painter.end()
     sheet_path = os.path.join(out_dir, "sheet.png")
     sheet.save(sheet_path)
+    if temp_candidate is not None:
+        # The rendered candidate was only an intermediate; candidate.png in out_dir is its copy.
+        if os.path.exists(temp_candidate):
+            os.remove(temp_candidate)
+        candidate = os.path.join(out_dir, "candidate.png")
     with open(os.path.join(out_dir, "metrics.json"), "w") as f:
         _json.dump(dict(metrics, reference=reference, candidate=candidate), f, indent=2)
     return dict(metrics, dir=out_dir, path=sheet_path)
+
+
+# ---- undo ------------------------------------------------------------------
+# Designer's SDHistoryUtils.UndoGroup turns everything inside it into one entry
+# in Edit > Undo, so one tool call is one undo step with a readable name.
+
+UNDOABLE = ("python", "new_package", "new_graph", "new_node", "move_node", "delete_node", "connect", "set_param",
+             "set_gradient", "set_output")
+
+
+def _undo_group(label):
+    """A context manager that groups edits into one named undo step.
+    Falls back to doing nothing outside Designer or if the API is missing."""
+    try:
+        from sd.api.sdhistoryutils import SDHistoryUtils
+        return SDHistoryUtils.UndoGroup(label)
+    except Exception:
+        return contextlib.nullcontext()
+
+
+def _undoable(op, fn):
+    import functools
+
+    @functools.wraps(fn)  # keeps the real signature visible to the tool checks
+    def run(*args, **kwargs):
+        with _undo_group("MCP: " + op):
+            return fn(*args, **kwargs)
+    return run
 
 
 OPS = {
@@ -1228,6 +1500,8 @@ OPS = {
     "delete_node": delete_node,
     "connect": connect,
     "set_param": set_param,
+    "set_gradient": set_gradient,
+    "set_output": set_output,
     "save_package": save_package,
     "capture": capture,
     "export_textures": export_textures,
@@ -1236,3 +1510,6 @@ OPS = {
     "node_types": node_types,
     "node_type": node_type,
 }
+
+for _op in UNDOABLE:
+    OPS[_op] = _undoable(_op, OPS[_op])

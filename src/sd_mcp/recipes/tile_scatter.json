@@ -1,0 +1,37 @@
+{
+  "name": "tile_scatter",
+  "summary": "Scatter small round bits (pebbles, rivets, bubbles) over a grid, randomised in size, position and brightness.",
+  "nodes": {
+    "tiles": {
+      "def": "lib::pattern_tile_generator::tile_generator",
+      "x": 0,
+      "y": 0,
+      "params": {
+        "pattern": 5,
+        "pattern_size": [
+          0.14,
+          0.14
+        ],
+        "random_mask": 0.5
+      }
+    }
+  },
+  "links": [],
+  "outputs": {
+    "scatter": "tiles"
+  },
+  "settings": {
+    "columns": {
+      "node": "tiles",
+      "param": "x_amount",
+      "default": 20
+    },
+    "rows": {
+      "node": "tiles",
+      "param": "y_amount",
+      "default": 20
+    }
+  },
+  "notes": "Pattern 5 draws round shapes (checked by capture); enum order differs per node, so check any other value by capture. Add a second scatter at another density and join with a max blend for variety.",
+  "verified": "2026-12-16 in Designer 16.1.1: applied through the bridge and checked by capture"
+}

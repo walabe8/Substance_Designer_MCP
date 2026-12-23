@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 
-from . import handlers, policy
+from . import handlers, notice, policy
 
 HOST = "127.0.0.1"
 MAX_LINE = 4 * 1024 * 1024
@@ -47,6 +47,7 @@ BUSY_RETRY_S = 2
 MAX_FINISHED_JOBS = 50
 MAX_JOB_WAIT_S = 120.0
 STEP_BUDGET_S = 0.015  # how long one timer tick may spend stepping a job
+CLIENT_QUIET_S = 600  # a client quiet this long is announced again
 
 # Cheap, read-only ops that may run while a job holds the slot.
 LIGHT_OPS = frozenset({"ping"})
@@ -124,6 +125,9 @@ class BridgeServer:
         self._jobs_lock = threading.Lock()
         self._next_job = 1
         self._current = None  # the job being stepped on the main thread
+        self._notices = []  # [kind, first_try_time] shown on the main thread
+        self._notice_try = 0.0
+        self._last_client = 0.0
 
     # lifecycle
     def start(self):
@@ -139,6 +143,7 @@ class BridgeServer:
         self._sock.listen(5)
         self._sock.settimeout(0.5)
         self._write_registry()
+        self._notices.append(["ready", time.time()])
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
         if QtCore is not None and QtCore.QCoreApplication.instance() is not None:
@@ -238,6 +243,7 @@ class BridgeServer:
         rid = req.get("id")
         if not secrets.compare_digest(str(req.get("token", "")), self.token):
             return self._err(rid, "BAD_TOKEN", "bad token")
+        self._note_client()
         op = req.get("op")
         fn = handlers.OPS.get(op)
         if fn is None and op not in SERVER_OPS:
@@ -273,6 +279,31 @@ class BridgeServer:
             return self._respond(rid, self._execute(fn, args, timeout_s))
         finally:
             self._slot.release()
+
+    def _note_client(self):
+        """Announce a client that is new, or back after ten quiet minutes."""
+        now = time.time()
+        if now - self._last_client > CLIENT_QUIET_S:
+            self._notices.append(["client", now])
+        self._last_client = now
+
+    def _show_notices(self):
+        """Main thread. Designer's window may not exist yet at plugin start,
+        so a notice is retried about once a second for two minutes."""
+        now = time.time()
+        if not self._notices or now - self._notice_try < 1.0:
+            return
+        self._notice_try = now
+        kind, first = self._notices[0]
+        try:
+            if kind == "ready":
+                shown = notice.ready(self.port)
+            else:
+                shown = notice.client_connected()
+        except Exception:
+            shown = False
+        if shown or now - first > 120:
+            self._notices.pop(0)
 
     def _busy_message(self):
         with self._jobs_lock:
@@ -317,6 +348,7 @@ class BridgeServer:
 
     # main-thread work, one timer tick at a time
     def _tick(self):
+        self._show_notices()
         for _ in range(8):
             try:
                 fn, args, box, done = self._queue.get_nowait()
