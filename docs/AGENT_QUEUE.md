@@ -76,3 +76,4 @@ The agent works from the first `open` item. Add new requests at the bottom.
 
 - 2026-12-22: read Cino Lai portfolio (SDF parts scattered into materials); notes in docs/setups/cino_lai.md. Open: "scatter an SDF part into a tile" recipe needs Designer to test.
 - 2026-12-23: built examples/sdf_chain_tile.sbs (torus SDF -> depth -> levels -> two shape_splatter layers). Open: normal map (node stalled), can model, colour per instance.
+- 2026-12-23: can SDF started; rotate angle is in turns; lying can renders half at top-down camera 0.999 (unsolved).

@@ -78,6 +78,18 @@ Findings:
 - Light-and-dark layer separation needs per-layer height scale (0.5 and 0.8
   here); equal scales saturate to white where links overlap.
 
+## Soda can attempt (not finished)
+
+Started a can from a cylinder body, a recessed lid (cylinder subtraction)
+and a torus rim. Things learned:
+
+- `3d_sdf_transform_rotate` `angle` is in **turns**, not degrees or radians:
+  0.25 is a quarter turn. 90 does nothing (a whole number of turns).
+- A can rotated to lie down rendered only half of itself from the straight
+  top-down camera (0.999) but whole from 0.9. I did not find out why, so the
+  can pile is not built yet. Suspect: depth output or camera degeneracy at the
+  pole. Next step: try a small tilt such as [0.5, 0.97] and correct for it.
+
 ## Not yet confirmed
 
 - How the author bakes the viewer output into the splatter input (capture
