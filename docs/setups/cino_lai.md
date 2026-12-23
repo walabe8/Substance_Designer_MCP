@@ -52,6 +52,32 @@ depth and believable overlaps that a flat shape scatter lacks.
 - Tiling checks matter here: the cans and links must not be cut at the tile
   edge.
 
+## Built here: `examples/sdf_chain_tile.sbs`
+
+A first working version of the recipe, checked live in Designer 16.1.1
+(picture: `docs/images/sdf_chain_tile.png`):
+
+1. A 3D viewer with one `3d_sdf_torus` (major radius 0.5, minor 0.12).
+2. Camera: perspective, `camera_uv_pos` [0.5, 0.999] gives a clean top-down
+   view (0.9 is tilted; 1.0 renders only background). Helpers off.
+3. Viewer `output` = Depth (enum 5). A Levels node maps depth 0..0.15 to 1..0,
+   which turns the dark-near depth into a height with a black background.
+4. Two `shape_splatter` nodes, 5x5 cells, shape scale 1.7, `shape_size`
+   [1, 0.65] to stretch the ring into a link, full random rotation. The second
+   takes the first as `background_height`, with another random seed and a
+   half-cell offset, so the links overlap and interlock.
+
+The result tiles, because the splatter does. It is a height map only.
+
+Findings:
+- Orthographic camera mode rendered only background for a scene; use
+  perspective.
+- Viewer `output` = Material ID (enum 7) hung Designer for minutes. Avoid it.
+- A `height_to_normal_world_units_2` node on the splatter result stalled the
+  bridge for over two minutes at 512 px; I left the normal out.
+- Light-and-dark layer separation needs per-layer height scale (0.5 and 0.8
+  here); equal scales saturate to white where links overlap.
+
 ## Not yet confirmed
 
 - How the author bakes the viewer output into the splatter input (capture

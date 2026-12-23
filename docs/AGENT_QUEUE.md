@@ -75,3 +75,4 @@ The agent works from the first `open` item. Add new requests at the bottom.
 - 2026-12-17 (interactive): enclosure now has working vents: a repeated shape must sit at the origin cell along the repeat axis. `examples/sdf_enclosure_tray.sbs` and its spec/image replaced with the vented version. Open: a nut, an array of bolts, `twist`/`rotate`/`union_stairs`.
 
 - 2026-12-22: read Cino Lai portfolio (SDF parts scattered into materials); notes in docs/setups/cino_lai.md. Open: "scatter an SDF part into a tile" recipe needs Designer to test.
+- 2026-12-23: built examples/sdf_chain_tile.sbs (torus SDF -> depth -> levels -> two shape_splatter layers). Open: normal map (node stalled), can model, colour per instance.
